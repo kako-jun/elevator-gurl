@@ -10,7 +10,13 @@ import { PlayScene } from './PlayScene'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { TouchManager } from '../input/TouchManager'
 import type { GameState, Resident, Passenger } from '../game/types'
-import { BOARDING_MS, INPUT_TIMEOUT_MS, TUITION_GOAL } from '../game/logic'
+import {
+  BOARDING_MS,
+  INPUT_TIMEOUT_MS,
+  TUITION_GOAL,
+  buildDoorCloseLogLines as buildLogLinesPure,
+  logKindForPressedBy,
+} from '../game/logic'
 
 describe('PlayScene', () => {
   let keyboard: KeyboardManager
@@ -623,11 +629,6 @@ describe('PlayScene – HUD 残額表示', () => {
 // door_open 終了遷移を再現していたが、ログ生成・kind 判定は
 // src/game/logic.ts の純粋関数へ切り出したため、private 破りなしで検証できる。
 
-import {
-  buildDoorCloseLogLines as buildLogLinesPure,
-  logKindForPressedBy,
-} from '../game/logic'
-
 describe('ログ kind（純粋関数 buildDoorCloseLogLines / logKindForPressedBy）', () => {
   function makePassengerPure(
     name: string,
@@ -687,7 +688,7 @@ describe('ログ kind（純粋関数 buildDoorCloseLogLines / logKindForPressedB
     expect(lines).toEqual([{ text: '2F: 丙 ↑1F', kind: 'normal' }])
   })
 
-  it('H-4: 複数客が降りても生成順は prevPassengers の順序を保つ', () => {
+  it('H-5: 複数客が降りても生成順は prevPassengers の順序を保つ', () => {
     const prev = [2, 3, 4, 5].map(f =>
       makePassengerPure(`R${f}`, `甲${f}`, f, f, 'player')
     )
@@ -701,6 +702,65 @@ describe('ログ kind（純粋関数 buildDoorCloseLogLines / logKindForPressedB
       '3F: 甲3 ↓',
       '3F: 甲4 ↓',
       '3F: 甲5 ↓',
+    ])
+  })
+})
+
+// ─── H-4 相当: ログ上限（PlayScene.addLog の shift）統合テスト ───────────
+// 上限処理は純粋関数側ではなく PlayScene 側（addLog / getLogLines）の
+// 振る舞いのため、door_open 終了遷移を再現して PlayScene 経由で検証する。
+
+describe('PlayScene – ログ上限', () => {
+  let scene: PlayScene
+
+  beforeEach(() => {
+    scene = new PlayScene()
+  })
+
+  afterEach(() => {
+    if (!scene.destroyed) scene.destroy()
+  })
+
+  function injectDoorCloseTransition(
+    prevPassengers: Passenger[],
+    currentFloor: number
+  ): void {
+    const s = scene as unknown as {
+      state: GameState
+      prevPhase: GameState['elevator']['phase'] | null
+      prevPassengers: Passenger[]
+    }
+    s.state = makeState({
+      passengers: [],
+      elevator: {
+        phase: 'moving_up',
+        currentFloor,
+        nextStopFloor: null,
+        doorTimerMs: 0,
+      },
+    })
+    s.prevPhase = 'door_open'
+    s.prevPassengers = prevPassengers
+    scene.update(0)
+  }
+
+  it('H-4: ログが4件になると先頭が shift されて3件以内に収まる', () => {
+    // door_open → 次フェーズ遷移を4回重ねて4件積む
+    for (let floor = 2; floor <= 5; floor++) {
+      const p: Passenger = {
+        resident: makeResident(`R${floor}`, `甲${floor}`, floor),
+        targetFloor: floor,
+        pressedBy: 'player',
+      }
+      injectDoorCloseTransition([p], floor)
+    }
+    const logs = scene.getLogLines()
+    expect(logs.length).toBe(3)
+    // 最も古い1件（2F）が shift で落ち、残りが生成順に残る
+    expect(logs.map(l => l.text)).toEqual([
+      '3F: 甲3 ↓',
+      '4F: 甲4 ↓',
+      '5F: 甲5 ↓',
     ])
   })
 })
