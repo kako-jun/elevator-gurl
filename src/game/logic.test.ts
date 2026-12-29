@@ -4,9 +4,10 @@
  * PixiJS 非依存なので jsdom なしで動く。
  */
 import { describe, expect, it } from 'vitest'
-import { vi } from 'vitest'
+
 import {
   createInitialState,
+  buildWaitingQueue,
   boardPassengers,
   playerPressFloor,
   finalizeInput,
@@ -14,6 +15,10 @@ import {
   floorToY,
   timeOfDay,
   tryRandomEvent,
+  buildBoardingOverlayLines,
+  buildDoorCloseLogLines,
+  logKindForPressedBy,
+  type Rng,
   BOARDING_MS,
   DOOR_OPEN_MS,
   MINUTES_PER_TRIP,
@@ -52,6 +57,29 @@ const RESIDENT_CHILD: Resident = {
   nameZh: '子供',
   floor: 3,
   type: 'child',
+}
+
+/** 固定値を返す rng */
+function constRng(value: number): Rng {
+  return () => value
+}
+
+/** 呼び出しごとに列の値を順に返す rng（尽きたら最後の値を繰り返す） */
+function seqRng(values: number[]): Rng {
+  let i = 0
+  return () => values[Math.min(i++, values.length - 1)]
+}
+
+/** mulberry32: seed から決定的な rng を作る */
+function seededRng(seed: number): Rng {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
 }
 
 // ─── timeOfDay ───────────────────────────────────────────────
@@ -425,59 +453,84 @@ describe('finalizeInput / MAX_MISTAKES ゲームオーバー', () => {
 // ─── finalizeInput / 子供の悪戯 Passenger ─────────────────────
 
 describe('finalizeInput / 子供の悪戯 Passenger', () => {
-  it('child がいて Math.random < 0.5 の場合、空き階に pressedBy===child の Passenger が追加される', () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0.1) // 常に発動
+  it('child がいて rng < 0.5 の場合、空き階に pressedBy===child の Passenger が追加される', () => {
     const passengers: Passenger[] = [
       { resident: RESIDENT_CHILD, targetFloor: 3, pressedBy: 'player' },
     ]
     const state = stateWithPassengers(passengers)
-    const next = finalizeInput(state)
+    const next = finalizeInput(state, constRng(0.1))
     const childP = next.passengers.filter(p => p.pressedBy === 'child')
     expect(childP.length).toBeGreaterThan(0)
-    vi.restoreAllMocks()
   })
 
-  it('child がいても Math.random >= 0.5 の場合、悪戯 Passenger は追加されない', () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0.9) // 常に不発
+  it('child がいても rng >= 0.5 の場合、悪戯 Passenger は追加されない', () => {
     const passengers: Passenger[] = [
       { resident: RESIDENT_CHILD, targetFloor: 3, pressedBy: 'player' },
     ]
     const state = stateWithPassengers(passengers)
-    const next = finalizeInput(state)
+    const next = finalizeInput(state, constRng(0.9))
     const childP = next.passengers.filter(p => p.pressedBy === 'child')
     expect(childP.length).toBe(0)
-    vi.restoreAllMocks()
+  })
+
+  it('境界値: rng がちょうど 0.5 の場合は発動しない（< 0.5 が条件）', () => {
+    const passengers: Passenger[] = [
+      { resident: RESIDENT_CHILD, targetFloor: 3, pressedBy: 'player' },
+    ]
+    const state = stateWithPassengers(passengers)
+    const next = finalizeInput(state, constRng(0.5))
+    expect(next.passengers.filter(p => p.pressedBy === 'child')).toHaveLength(0)
+  })
+
+  it('境界値: rng が 0.5 の直前 (0.499...) の場合は発動する', () => {
+    const passengers: Passenger[] = [
+      { resident: RESIDENT_CHILD, targetFloor: 3, pressedBy: 'player' },
+    ]
+    const state = stateWithPassengers(passengers)
+    const next = finalizeInput(state, constRng(0.499999))
+    expect(
+      next.passengers.filter(p => p.pressedBy === 'child').length
+    ).toBeGreaterThan(0)
   })
 
   it('悪戯 Passenger の targetFloor は既存 passengers の targetFloor と重複しない', () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0.1)
-    // 3階だけ使用中
     const passengers: Passenger[] = [
       { resident: RESIDENT_CHILD, targetFloor: 3, pressedBy: 'player' },
     ]
     const state = stateWithPassengers(passengers)
-    const next = finalizeInput(state)
+    const next = finalizeInput(state, constRng(0.1))
     const childP = next.passengers.find(p => p.pressedBy === 'child')
     expect(childP).toBeDefined()
     expect(childP!.targetFloor).not.toBe(3)
-    vi.restoreAllMocks()
+  })
+
+  it('悪戯の階選択: 2回目の rng が 0 なら空き階の先頭、1 に近い値なら末尾が選ばれる', () => {
+    const passengers: Passenger[] = [
+      { resident: RESIDENT_CHILD, targetFloor: 3, pressedBy: 'player' },
+    ]
+    const state = stateWithPassengers(passengers)
+    // 空き階は 2,4,5,...,floorCount。先頭は 2
+    const first = finalizeInput(state, seqRng([0.1, 0]))
+    expect(
+      first.passengers.find(p => p.pressedBy === 'child')!.targetFloor
+    ).toBe(2)
+    const last = finalizeInput(state, seqRng([0.1, 0.999999]))
+    expect(
+      last.passengers.find(p => p.pressedBy === 'child')!.targetFloor
+    ).toBe(state.floorCount)
   })
 
   it('child がいない場合、悪戯 Passenger は追加されない', () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0.1)
     const passengers: Passenger[] = [
       { resident: RESIDENT_NORMAL, targetFloor: 3, pressedBy: null },
     ]
     const state = stateWithPassengers(passengers)
-    const next = finalizeInput(state)
+    const next = finalizeInput(state, constRng(0.1))
     const childP = next.passengers.filter(p => p.pressedBy === 'child')
     expect(childP.length).toBe(0)
-    vi.restoreAllMocks()
   })
 
   it('全階が埋まっている場合、悪戯 Passenger は追加されない', () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0.1)
-    // 2〜FLOOR_COUNT をすべて埋める
     const passengers: Passenger[] = []
     passengers.push({
       resident: RESIDENT_CHILD,
@@ -492,10 +545,9 @@ describe('finalizeInput / 子供の悪戯 Passenger', () => {
       })
     }
     const state = stateWithPassengers(passengers)
-    const next = finalizeInput(state)
+    const next = finalizeInput(state, constRng(0.1))
     const childP = next.passengers.filter(p => p.pressedBy === 'child')
     expect(childP.length).toBe(0)
-    vi.restoreAllMocks()
   })
 })
 
@@ -644,51 +696,73 @@ describe('tryRandomEvent', () => {
     { name: 'Wong Wai-Keung', nameZh: '黃偉強', floor: 5 },
   ]
 
-  it('Math.random > 0.15 のとき null を返す', () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0.9)
-    expect(tryRandomEvent(residents)).toBeNull()
-    vi.restoreAllMocks()
+  it('rng > 0.15 のとき null を返す', () => {
+    expect(tryRandomEvent(residents, constRng(0.9))).toBeNull()
   })
 
-  it('Math.random <= 0.15 のとき RandomEvent を返す', () => {
-    // 最初の呼び出し（確率チェック）は 0.1、以降はイベント種別・住民・テキスト選択用
-    vi.spyOn(Math, 'random').mockReturnValue(0.1)
-    const ev = tryRandomEvent(residents)
+  it('境界値: rng がちょうど 0.15 のときイベントが発生する（> 0.15 が不発条件）', () => {
+    expect(tryRandomEvent(residents, seqRng([0.15, 0, 0, 0]))).not.toBeNull()
+  })
+
+  it('境界値: rng が 0.15 の直後 (0.150...1) のとき null を返す', () => {
+    expect(tryRandomEvent(residents, constRng(0.150001))).toBeNull()
+  })
+
+  it('rng <= 0.15 のとき RandomEvent を返す', () => {
+    const ev = tryRandomEvent(residents, constRng(0.1))
     expect(ev).not.toBeNull()
     expect(ev!.residentName).toBeDefined()
     expect(ev!.text).toBeDefined()
-    vi.restoreAllMocks()
   })
 
   it('gift_food イベントの moneyBonus は 30', () => {
-    // random=0 → 確率OK, kind=gift_food(index 0), resident[0], text[0]
-    vi.spyOn(Math, 'random').mockReturnValue(0)
-    const ev = tryRandomEvent(residents)
+    const ev = tryRandomEvent(residents, constRng(0))
     expect(ev!.kind).toBe('gift_food')
     expect(ev!.moneyBonus).toBe(30)
-    vi.restoreAllMocks()
+    expect(ev!.residentName).toBe('陳小明')
+    expect(ev!.text).toBe('これ、食べな')
   })
 
   it('complaint イベントの moneyBonus は 0', () => {
-    // random=0 で確率OK、次に kind=complaint になる値（index 3 / 4 = 0.75）
-    vi.spyOn(Math, 'random')
-      .mockReturnValueOnce(0.1) // 確率チェック (<=0.15 → イベント発生)
-      .mockReturnValueOnce(0.9) // kinds[floor(0.9*4)=3] = complaint
-      .mockReturnValue(0)
-    const ev = tryRandomEvent(residents)
+    const ev = tryRandomEvent(residents, seqRng([0.1, 0.9, 0, 0]))
     expect(ev!.kind).toBe('complaint')
     expect(ev!.moneyBonus).toBe(0)
-    vi.restoreAllMocks()
+  })
+
+  it.each([
+    [0, 'gift_food'],
+    [0.249999, 'gift_food'],
+    [0.25, 'gift_book'],
+    [0.5, 'cheer'],
+    [0.75, 'complaint'],
+    [0.999999, 'complaint'],
+  ])('kind 選択の境界: 2回目の rng=%s で kind=%s', (kindRng, expected) => {
+    const ev = tryRandomEvent(residents, seqRng([0.1, kindRng, 0, 0]))
+    expect(ev!.kind).toBe(expected)
+  })
+
+  it('住民選択の境界: rng=0 で先頭、1に近い値で末尾が選ばれる', () => {
+    expect(
+      tryRandomEvent(residents, seqRng([0.1, 0, 0, 0]))!.residentName
+    ).toBe('陳小明')
+    expect(
+      tryRandomEvent(residents, seqRng([0.1, 0, 0.999999, 0]))!.residentName
+    ).toBe('黃偉強')
+  })
+
+  it('同じ seeded rng を使うと結果が決定論的に一致する', () => {
+    const a = tryRandomEvent(residents, seededRng(42))
+    const b = tryRandomEvent(residents, seededRng(42))
+    expect(a).toEqual(b)
   })
 })
 
 describe('afterDoorClose / pendingEvent', () => {
-  it('door_open 終了時に pendingEvent がセットされることがある', () => {
-    // 確率15%なので、確実に発生するよう Math.random をモック
-    vi.spyOn(Math, 'random').mockReturnValue(0.1)
-    const base = createInitialState()
-    const state: GameState = {
+  function doorOpenState(money = 0): GameState {
+    const base = createInitialState(seededRng(1))
+    return {
       ...base,
+      money,
       elevator: {
         ...base.elevator,
         phase: 'door_open',
@@ -696,28 +770,246 @@ describe('afterDoorClose / pendingEvent', () => {
         doorTimerMs: 10,
       },
     }
-    const next = updateElevator(state, 5000)
+  }
+
+  it('door_open 終了時に rng でイベントが発生すれば pendingEvent がセットされる', () => {
+    const next = updateElevator(doorOpenState(), 5000, constRng(0.1))
     expect(next.pendingEvent).not.toBeNull()
-    vi.restoreAllMocks()
+  })
+
+  it('door_open 終了時に rng > 0.15 なら pendingEvent は null のまま', () => {
+    const next = updateElevator(doorOpenState(), 5000, constRng(0.9))
+    expect(next.pendingEvent).toBeNull()
   })
 
   it('gift_food 発生時に money が +30 される', () => {
-    // random=0 → gift_food
-    vi.spyOn(Math, 'random').mockReturnValue(0)
-    const base = createInitialState()
-    const state: GameState = {
-      ...base,
-      money: 100,
-      elevator: {
-        ...base.elevator,
-        phase: 'door_open',
-        currentFloor: 3,
-        doorTimerMs: 10,
-      },
-    }
-    const next = updateElevator(state, 5000)
+    const next = updateElevator(doorOpenState(100), 5000, constRng(0))
     expect(next.pendingEvent!.kind).toBe('gift_food')
     expect(next.money).toBe(130)
-    vi.restoreAllMocks()
+  })
+})
+
+// ─── RNG 注入 / 決定論 ───────────────────────────────────────
+
+describe('createInitialState / RNG 注入', () => {
+  it('同じ seeded rng では residents と waitingQueue の順序が一致する', () => {
+    const a = createInitialState(seededRng(123))
+    const b = createInitialState(seededRng(123))
+    expect(a.residents.map(r => r.name)).toEqual(b.residents.map(r => r.name))
+    expect(a.waitingQueue.map(r => r.name)).toEqual(
+      b.waitingQueue.map(r => r.name)
+    )
+  })
+
+  it('waitingQueue は floorCount 以下の住民のみで、residents の部分集合である', () => {
+    const state = createInitialState(seededRng(7))
+    expect(state.waitingQueue.every(r => r.floor <= state.floorCount)).toBe(
+      true
+    )
+    const names = new Set(state.residents.map(r => r.name))
+    expect(state.waitingQueue.every(r => names.has(r.name))).toBe(true)
+  })
+})
+
+describe('buildWaitingQueue / RNG 注入', () => {
+  const residents: Resident[] = [
+    { name: 'A', nameZh: '甲', floor: 2 },
+    { name: 'B', nameZh: '乙', floor: 5 },
+    { name: 'C', nameZh: '丙', floor: 9 },
+  ]
+
+  it('floorCount を超える住民を除外する', () => {
+    expect(
+      buildWaitingQueue(residents, 8, seededRng(1)).map(r => r.name)
+    ).toEqual(expect.arrayContaining(['A', 'B']))
+    expect(
+      buildWaitingQueue(residents, 8, seededRng(1)).some(r => r.name === 'C')
+    ).toBe(false)
+  })
+
+  it('同じ seeded rng では順序が一致し、元の配列は変更しない', () => {
+    const before = [...residents]
+    const a = buildWaitingQueue(residents, 12, seededRng(99))
+    const b = buildWaitingQueue(residents, 12, seededRng(99))
+    expect(a.map(r => r.name)).toEqual(b.map(r => r.name))
+    expect(residents).toEqual(before)
+  })
+})
+
+// ─── 乗降オーバーレイ・ログ純粋関数 ──────────────────────────
+
+describe('logKindForPressedBy', () => {
+  it.each([
+    ['player', 'correct'],
+    ['self', 'miss'],
+    ['child', 'miss'],
+    ['auto', 'normal'],
+    [null, 'normal'],
+  ] as const)('pressedBy=%s → kind=%s', (pressedBy, expected) => {
+    expect(logKindForPressedBy(pressedBy)).toBe(expected)
+  })
+})
+
+describe('buildBoardingOverlayLines', () => {
+  const r = (name: string, nameZh: string, floor: number): Resident => ({
+    name,
+    nameZh,
+    floor,
+  })
+
+  it('1F: 待機列の上位3人を ↑nameZh で出す（階数は出さない）', () => {
+    const queue = [r('A', '甲', 2), r('B', '乙', 3)]
+    expect(
+      buildBoardingOverlayLines({
+        currentFloor: 1,
+        waitingQueue: queue,
+        passengers: [],
+        residents: [],
+      })
+    ).toEqual([{ text: '↑ 甲' }, { text: '↑ 乙' }])
+  })
+
+  it('1F: ちょうど3人では「...他N人」行は付かない', () => {
+    const queue = [r('A', '甲', 2), r('B', '乙', 3), r('C', '丙', 4)]
+    const lines = buildBoardingOverlayLines({
+      currentFloor: 1,
+      waitingQueue: queue,
+      passengers: [],
+      residents: [],
+    })
+    expect(lines).toHaveLength(3)
+    expect(lines.every(l => !l.text.startsWith('...'))).toBe(true)
+  })
+
+  it('1F: 4人では末尾に「...他1人」が付く', () => {
+    const queue = [
+      r('A', '甲', 2),
+      r('B', '乙', 3),
+      r('C', '丙', 4),
+      r('D', '丁', 5),
+    ]
+    const lines = buildBoardingOverlayLines({
+      currentFloor: 1,
+      waitingQueue: queue,
+      passengers: [],
+      residents: [],
+    })
+    expect(lines).toHaveLength(4)
+    expect(lines[3].text).toBe('...他1人')
+  })
+
+  it('1F: 待機列が空なら空配列', () => {
+    expect(
+      buildBoardingOverlayLines({
+        currentFloor: 1,
+        waitingQueue: [],
+        passengers: [],
+        residents: [],
+      })
+    ).toEqual([])
+  })
+
+  it('上階: 降車行が先、乗車行が後', () => {
+    const alighting: Passenger = {
+      resident: r('Alighting', '降甲', 3),
+      targetFloor: 3,
+      pressedBy: 'player',
+    }
+    const lines = buildBoardingOverlayLines({
+      currentFloor: 3,
+      waitingQueue: [],
+      passengers: [alighting],
+      residents: [alighting.resident, r('Boarding', '乗乙', 3)],
+    })
+    expect(lines).toEqual([{ text: '↓ 降甲' }, { text: '↑ 乗乙 (3F)' }])
+  })
+
+  it('上階: すでに乗っている住民は乗車行に出ない', () => {
+    const resident = r('A', '甲', 3)
+    const passenger: Passenger = {
+      resident,
+      targetFloor: 1,
+      pressedBy: 'auto',
+    }
+    expect(
+      buildBoardingOverlayLines({
+        currentFloor: 3,
+        waitingQueue: [],
+        passengers: [passenger],
+        residents: [resident],
+      }).filter(l => l.text.startsWith('↑'))
+    ).toHaveLength(0)
+  })
+
+  it('上階: 降車も乗車もなければ空配列', () => {
+    expect(
+      buildBoardingOverlayLines({
+        currentFloor: 3,
+        waitingQueue: [],
+        passengers: [],
+        residents: [],
+      })
+    ).toEqual([])
+  })
+})
+
+describe('buildDoorCloseLogLines', () => {
+  const passenger = (
+    name: string,
+    nameZh: string,
+    pressedBy: Passenger['pressedBy']
+  ): Passenger => ({
+    resident: { name, nameZh, floor: 3 },
+    targetFloor: 3,
+    pressedBy,
+  })
+
+  it('player で降りた客は correct、自押し・child は miss、auto は normal', () => {
+    const prev = [
+      passenger('A', '甲', 'player'),
+      passenger('B', '乙', 'self'),
+      passenger('C', '丙', 'child'),
+      passenger('D', '丁', 'auto'),
+    ]
+    const lines = buildDoorCloseLogLines({
+      prevPassengers: prev,
+      passengers: [],
+      currentFloor: 3,
+    })
+    expect(lines).toEqual([
+      { text: '3F: 甲 ↓', kind: 'correct' },
+      { text: '3F: 乙 ↓', kind: 'miss' },
+      { text: '3F: 丙 ↓', kind: 'miss' },
+      { text: '3F: 丁 ↓', kind: 'normal' },
+    ])
+  })
+
+  it('乗ってきた auto 客は「↑1F」normal ログになる', () => {
+    const lines = buildDoorCloseLogLines({
+      prevPassengers: [],
+      passengers: [passenger('A', '甲', 'auto')],
+      currentFloor: 3,
+    })
+    expect(lines).toEqual([{ text: '3F: 甲 ↑1F', kind: 'normal' }])
+  })
+
+  it('乗ってきた客でも auto でなければログにならない', () => {
+    const lines = buildDoorCloseLogLines({
+      prevPassengers: [],
+      passengers: [passenger('A', '甲', 'player')],
+      currentFloor: 3,
+    })
+    expect(lines).toEqual([])
+  })
+
+  it('乗り続けている客は降車・乗車どちらのログにもならない', () => {
+    const p = passenger('A', '甲', 'player')
+    expect(
+      buildDoorCloseLogLines({
+        prevPassengers: [p],
+        passengers: [p],
+        currentFloor: 3,
+      })
+    ).toEqual([])
   })
 })
