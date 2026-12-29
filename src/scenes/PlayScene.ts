@@ -46,6 +46,10 @@ import {
   updateElevator,
   playerPressFloor,
   floorToY,
+  buildBoardingOverlayLines,
+  buildDoorCloseLogLines,
+  type LogKind,
+  type LogLine,
   INPUT_TIMEOUT_MS,
   MAX_MISTAKES,
   TUITION_GOAL,
@@ -182,10 +186,7 @@ export class PlayScene extends Container {
   private prevPassengers: Passenger[] = []
 
   // ─── 乗降ログ ─────────────────────────────────────────────────
-  private readonly logLines: Array<{
-    text: string
-    kind: 'normal' | 'correct' | 'miss'
-  }> = []
+  private readonly logLines: LogLine[] = []
 
   // ─── PixiJS オブジェクト ──────────────────────────────────────
   private readonly hudGfx = new Graphics()
@@ -753,43 +754,12 @@ export class PlayScene extends Container {
     // door_open フェーズへの遷移時にオーバーレイ内容を決定する
     if (this.prevPhase !== 'door_open' && phase === 'door_open') {
       const currentFloor = Math.round(this.state.elevator.currentFloor)
-      const passengerNames = new Set(
-        this.state.passengers.map(p => p.resident.name)
-      )
-
-      const lines: Array<{ text: string }> = []
-
-      if (currentFloor === 1) {
-        // 1F boarding フェーズ: waitingQueue から上位3人のみ表示（階数は非表示 = 覚えていないと押せない設計）
-        // passengerNames は1F分岐では参照しない（1F到着時には全員降車済みでpassengersは空のため）
-        const queue = this.state.waitingQueue
-        const showCount = Math.min(queue.length, 3)
-        for (let i = 0; i < showCount; i++) {
-          lines.push({ text: `↑ ${queue[i].nameZh}` })
-        }
-        const remaining = queue.length - showCount
-        if (remaining > 0) {
-          // 「...他N人」フォーマットは refreshWaitingList の待機列表示と共通の文言
-          lines.push({ text: `...他${remaining}人` })
-        }
-      } else {
-        // 上の階: 降りる客 + 乗ってくる客
-        const alighting = this.state.passengers.filter(
-          p => p.targetFloor === currentFloor
-        )
-        for (const p of alighting) {
-          lines.push({ text: `↓ ${p.resident.nameZh}` })
-        }
-
-        const boarding = this.state.residents.filter(
-          r => r.floor === currentFloor && !passengerNames.has(r.name)
-        )
-        for (const r of boarding) {
-          lines.push({ text: `↑ ${r.nameZh} (${r.floor}F)` })
-        }
-      }
-
-      this.boardingOverlayLines = lines
+      this.boardingOverlayLines = buildBoardingOverlayLines({
+        currentFloor,
+        waitingQueue: this.state.waitingQueue,
+        passengers: this.state.passengers,
+        residents: this.state.residents,
+      })
     }
 
     // door_open が終わった直後（afterDoorClose 実行済み）にログを記録する。
@@ -806,35 +776,18 @@ export class PlayScene extends Container {
       // → state.elevator.currentFloor は乗降後もその階なので使用可能
       const currentFloor = Math.round(this.state.elevator.currentFloor)
 
-      const prevNames = new Set(this.prevPassengers.map(p => p.resident.name))
-      const newNames = new Set(this.state.passengers.map(p => p.resident.name))
-
-      // 降りた客: prevPassengers にいて新しい passengers にいない人
-      for (const p of this.prevPassengers) {
-        if (!newNames.has(p.resident.name)) {
-          // p 自身の pressedBy で正解/ミス/通常を判定する
-          // auto の客（上の階から乗ってきた1F行き）は pressedBy='auto' で 'normal' 扱い
-          // child の悪戯ボタンで止まった場合は 'miss' 扱い（無駄停止）
-          const kind =
-            p.pressedBy === 'player'
-              ? 'correct'
-              : p.pressedBy === 'self' || p.pressedBy === 'child'
-                ? 'miss'
-                : 'normal'
-          this.addLog(`${currentFloor}F: ${p.resident.nameZh} ↓`, kind)
-        }
-      }
-
-      // 乗ってきた客: 新しい passengers にいて prevPassengers にいない人
-      for (const p of this.state.passengers) {
-        if (!prevNames.has(p.resident.name) && p.pressedBy === 'auto') {
-          this.addLog(`${currentFloor}F: ${p.resident.nameZh} ↑1F`, 'normal')
-        }
+      const lines = buildDoorCloseLogLines({
+        prevPassengers: this.prevPassengers,
+        passengers: this.state.passengers,
+        currentFloor,
+      })
+      for (const line of lines) {
+        this.addLog(line.text, line.kind)
       }
     }
   }
 
-  private addLog(line: string, kind: 'normal' | 'correct' | 'miss'): void {
+  private addLog(line: string, kind: LogKind): void {
     this.logLines.push({ text: line, kind })
     if (this.logLines.length > 3) this.logLines.shift()
   }
@@ -1064,10 +1017,7 @@ export class PlayScene extends Container {
   }
 
   /** テスト用: ログ行リストを返す */
-  getLogLines(): ReadonlyArray<{
-    text: string
-    kind: 'normal' | 'correct' | 'miss'
-  }> {
+  getLogLines(): ReadonlyArray<LogLine> {
     return this.logLines
   }
 

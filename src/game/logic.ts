@@ -37,6 +37,10 @@ export const TUITION_GOAL = 10000
 /** 1トリップで進むゲーム内時間（分） */
 export const MINUTES_PER_TRIP = 30
 
+// ─── RNG ─────────────────────────────────────────────────────
+/** 乱数源。[0, 1) の数値を返す関数。既定は Math.random で、テストでは固定値や seeded な関数を注入して決定論化する */
+export type Rng = () => number
+
 // ─── ランダムイベント ────────────────────────────────────────────
 
 const EVENT_TEMPLATES: Record<
@@ -65,14 +69,16 @@ const EVENT_TEMPLATES: Record<
  * door_open フェーズ終了時に低確率でランダムイベントを発生させる。
  * 確率: 15%
  */
-export function tryRandomEvent(residents: Resident[]): RandomEvent | null {
-  if (Math.random() > 0.15) return null
+export function tryRandomEvent(
+  residents: Resident[],
+  rng: Rng = Math.random
+): RandomEvent | null {
+  if (rng() > 0.15) return null
   const kinds: EventKind[] = ['gift_food', 'gift_book', 'cheer', 'complaint']
-  const kind = kinds[Math.floor(Math.random() * kinds.length)]
-  const resident = residents[Math.floor(Math.random() * residents.length)]
+  const kind = kinds[Math.floor(rng() * kinds.length)]
+  const resident = residents[Math.floor(rng() * residents.length)]
   const templates = EVENT_TEMPLATES[kind]
-  const text =
-    templates.texts[Math.floor(Math.random() * templates.texts.length)]
+  const text = templates.texts[Math.floor(rng() * templates.texts.length)]
   return {
     kind,
     residentName: resident.nameZh,
@@ -121,19 +127,20 @@ function createIdleElevator(): ElevatorState {
 }
 
 /** 住民リストをシャッフルして待機キューを作る（現在の floorCount 以下の階の住民のみ） */
-function buildWaitingQueue(
+export function buildWaitingQueue(
   residents: Resident[],
-  floorCount: number
+  floorCount: number,
+  rng: Rng = Math.random
 ): Resident[] {
   return [...residents]
     .filter(r => r.floor <= floorCount)
-    .sort(() => Math.random() - 0.5)
+    .sort(() => rng() - 0.5)
 }
 
 /** 初期ゲーム状態を生成 */
-export function createInitialState(): GameState {
-  const residents = [...RESIDENTS_DB].sort(() => Math.random() - 0.5)
-  const waitingQueue = buildWaitingQueue(residents, FLOOR_COUNT)
+export function createInitialState(rng: Rng = Math.random): GameState {
+  const residents = [...RESIDENTS_DB].sort(() => rng() - 0.5)
+  const waitingQueue = buildWaitingQueue(residents, FLOOR_COUNT, rng)
 
   return {
     residents,
@@ -237,7 +244,10 @@ export function playerPressFloor(
  * inputフェーズ終了: 未入力の客が自分でボタンを押す
  * mistakes を加算し、出発する
  */
-export function finalizeInput(state: GameState): GameState {
+export function finalizeInput(
+  state: GameState,
+  rng: Rng = Math.random
+): GameState {
   if (state.elevator.phase !== 'input') return state
 
   let mistakes = state.mistakes
@@ -253,15 +263,14 @@ export function finalizeInput(state: GameState): GameState {
   // 子供の悪戯ボタン: 50% の確率でランダムな空き階に仮想 Passenger を追加
   const childPassenger = passengers.find(p => p.resident.type === 'child')
   let finalPassengers = passengers
-  if (childPassenger && Math.random() < 0.5) {
+  if (childPassenger && rng() < 0.5) {
     const occupiedFloors = new Set(passengers.map(p => p.targetFloor))
     const freeFloors: number[] = []
     for (let f = 2; f <= state.floorCount; f++) {
       if (!occupiedFloors.has(f)) freeFloors.push(f)
     }
     if (freeFloors.length > 0) {
-      const randFloor =
-        freeFloors[Math.floor(Math.random() * freeFloors.length)]
+      const randFloor = freeFloors[Math.floor(rng() * freeFloors.length)]
       const trickPassenger: Passenger = {
         resident: childPassenger.resident,
         targetFloor: randFloor,
@@ -302,7 +311,11 @@ function calcNextStop(
 // ─── エレベータ更新 ──────────────────────────────────────────
 
 /** エレベータの状態を deltaMS 分進める */
-export function updateElevator(state: GameState, deltaMS: number): GameState {
+export function updateElevator(
+  state: GameState,
+  deltaMS: number,
+  rng: Rng = Math.random
+): GameState {
   if (state.isGameOver) return state
 
   const elev = state.elevator
@@ -323,7 +336,10 @@ export function updateElevator(state: GameState, deltaMS: number): GameState {
   if (elev.phase === 'input') {
     const remaining = elev.doorTimerMs - deltaMS
     if (remaining <= 0) {
-      return finalizeInput({ ...state, elevator: { ...elev, doorTimerMs: 0 } })
+      return finalizeInput(
+        { ...state, elevator: { ...elev, doorTimerMs: 0 } },
+        rng
+      )
     }
     return { ...state, elevator: { ...elev, doorTimerMs: remaining } }
   }
@@ -364,7 +380,7 @@ export function updateElevator(state: GameState, deltaMS: number): GameState {
   if (elev.phase === 'door_open') {
     const remaining = elev.doorTimerMs - deltaMS
     if (remaining <= 0) {
-      return afterDoorClose(state)
+      return afterDoorClose(state, rng)
     }
     return { ...state, elevator: { ...elev, doorTimerMs: remaining } }
   }
@@ -380,7 +396,7 @@ export function updateElevator(state: GameState, deltaMS: number): GameState {
       // 待機キューが空なら補充
       const nextQueue =
         state.waitingQueue.length === 0
-          ? buildWaitingQueue(state.residents, state.floorCount)
+          ? buildWaitingQueue(state.residents, state.floorCount, rng)
           : state.waitingQueue
 
       return {
@@ -412,7 +428,7 @@ export function updateElevator(state: GameState, deltaMS: number): GameState {
  * - 上の階から乗ってくる客を追加（居住階 = 現在階の住民が乗ってくる）
  * - 次の停止階を計算して上昇再開、または下降へ
  */
-function afterDoorClose(state: GameState): GameState {
+function afterDoorClose(state: GameState, rng: Rng = Math.random): GameState {
   const currentFloor = state.elevator.currentFloor
 
   // 現在階で降りる客を除く
@@ -440,7 +456,7 @@ function afterDoorClose(state: GameState): GameState {
   const nextPhase =
     nextStop !== null ? ('moving_up' as const) : ('moving_down' as const)
 
-  const event = tryRandomEvent(state.residents)
+  const event = tryRandomEvent(state.residents, rng)
   const moneyBonus = event ? event.moneyBonus : 0
 
   return {
@@ -454,4 +470,105 @@ function afterDoorClose(state: GameState): GameState {
       nextStopFloor: nextStop,
     },
   }
+}
+
+// ─── 乗降オーバーレイ・ログ（純粋関数） ─────────────────────────
+
+/** 乗降ログの種別 */
+export type LogKind = 'normal' | 'correct' | 'miss'
+
+/** 乗降ログ1行 */
+export interface LogLine {
+  text: string
+  kind: LogKind
+}
+
+/**
+ * pressedBy からログの kind を判定する。
+ * - 'player': 正解 → 'correct'
+ * - 'self' / 'child': ミス・無駄停止 → 'miss'
+ * - 'auto' / null: 通常 → 'normal'
+ */
+export function logKindForPressedBy(
+  pressedBy: Passenger['pressedBy']
+): LogKind {
+  if (pressedBy === 'player') return 'correct'
+  if (pressedBy === 'self' || pressedBy === 'child') return 'miss'
+  return 'normal'
+}
+
+/**
+ * door_open 開始時に表示する乗降オーバーレイの行を生成する。
+ * - 1階: 待機列の上位3人のみ（階数は非表示）。残りがいれば「...他N人」行を末尾に付ける
+ * - 上の階: 降りる客（↓）を先に、乗ってくる客（↑ 名前 (NF)）を後に並べる。
+ *   すでにエレベータ内にいる住民は乗車行に出さない
+ */
+export function buildBoardingOverlayLines(args: {
+  currentFloor: number
+  waitingQueue: Resident[]
+  passengers: Passenger[]
+  residents: Resident[]
+}): Array<{ text: string }> {
+  const { currentFloor, waitingQueue, passengers, residents } = args
+  const lines: Array<{ text: string }> = []
+
+  if (currentFloor === 1) {
+    const showCount = Math.min(waitingQueue.length, 3)
+    for (let i = 0; i < showCount; i++) {
+      lines.push({ text: `↑ ${waitingQueue[i].nameZh}` })
+    }
+    const remaining = waitingQueue.length - showCount
+    if (remaining > 0) {
+      lines.push({ text: `...他${remaining}人` })
+    }
+    return lines
+  }
+
+  const passengerNames = new Set(passengers.map(p => p.resident.name))
+  const alighting = passengers.filter(p => p.targetFloor === currentFloor)
+  for (const p of alighting) {
+    lines.push({ text: `↓ ${p.resident.nameZh}` })
+  }
+  const boarding = residents.filter(
+    r => r.floor === currentFloor && !passengerNames.has(r.name)
+  )
+  for (const r of boarding) {
+    lines.push({ text: `↑ ${r.nameZh} (${r.floor}F)` })
+  }
+  return lines
+}
+
+/**
+ * door_open 終了時（乗降後）の乗降ログ行を生成する。
+ * prevPassengers（乗降前）と passengers（乗降後）を名前で比較する。
+ * - 降りた客: 「{階}F: {名前} ↓」、kind はその客の pressedBy で判定する
+ * - 乗ってきた客: 新規かつ pressedBy === 'auto' の客のみ「{階}F: {名前} ↑1F」、kind は 'normal'
+ */
+export function buildDoorCloseLogLines(args: {
+  prevPassengers: Passenger[]
+  passengers: Passenger[]
+  currentFloor: number
+}): LogLine[] {
+  const { prevPassengers, passengers, currentFloor } = args
+  const prevNames = new Set(prevPassengers.map(p => p.resident.name))
+  const newNames = new Set(passengers.map(p => p.resident.name))
+  const lines: LogLine[] = []
+
+  for (const p of prevPassengers) {
+    if (!newNames.has(p.resident.name)) {
+      lines.push({
+        text: `${currentFloor}F: ${p.resident.nameZh} ↓`,
+        kind: logKindForPressedBy(p.pressedBy),
+      })
+    }
+  }
+  for (const p of passengers) {
+    if (!prevNames.has(p.resident.name) && p.pressedBy === 'auto') {
+      lines.push({
+        text: `${currentFloor}F: ${p.resident.nameZh} ↑1F`,
+        kind: 'normal',
+      })
+    }
+  }
+  return lines
 }
