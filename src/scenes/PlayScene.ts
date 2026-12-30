@@ -26,7 +26,6 @@ import {
   UI_SECONDARY,
   UI_TEXT_PRIMARY,
   UI_TEXT_DIM,
-  TIME_PALETTE,
   SHAFT_PALETTE,
   NEON_RED,
   NEON_YELLOW,
@@ -34,6 +33,7 @@ import {
   NEON_ORANGE,
   LAMP_WARM,
 } from '../constants/colors'
+import { BG_SPRITES } from '../assets/bgLayout'
 import { TOD_LABEL } from '../constants/labels'
 import {
   MAX_WAITING,
@@ -101,11 +101,28 @@ const COLOR_BTN_CHILD = 0xcc9922 // 子供の悪戯（黄色系）
 const COLOR_DOOR_OPEN = 0x3a6a8a // 扉が開いているときの背景
 /** auto 客（上の階から1F行き）の名前テキスト色 */
 const COLOR_NAME_AUTO = 0x88cc88
-/** 窓のガラス色 */
-const COLOR_WINDOW_FILL = 0x3a5a7a
-const COLOR_WINDOW_STROKE = 0x5a8aaa
 /** 乗降オーバーレイの半透明背景色 */
 const COLOR_OVERLAY_BG = 0x000000
+
+/**
+ * 床ライン・外枠の不透明度 (Issue #66)。
+ * ステージは透明 + 床のみとし、帯は細く・薄く引いて
+ * 奥の遠景 (香港夜景) の抜けを優先する
+ */
+const FLOOR_LINE_ALPHA = 0.55
+const FLOOR_FRAME_ALPHA = 0.5
+
+/** 背景レイヤーのパララックス係数 (Issue #66: 遠景 0.3 倍 / 中景 0.6 倍) */
+export const BG_FAR_PARALLAX = 0.3
+export const BG_MID_PARALLAX = 0.6
+
+/**
+ * 背景レイヤーの Y 座標。カメラ (worldContainer.y) の factor 倍だけ
+ * 追随させることで奥の層ほど遅れて動く (パララックス)
+ */
+export function bgLayerY(worldY: number, factor: number): number {
+  return BUILDING_TOP + worldY * factor
+}
 
 /** inputフェーズのタイムバー色 */
 const COLOR_TIMER_BAR = 0x44cc88
@@ -160,8 +177,10 @@ export class PlayScene extends Container {
   private floorH: number
   /** floorCount 変化通知用の前フレーム値 */
   private prevFloorCount: number
-  /** ビル背景スプライト（public/assets/building-bg.png） */
-  private readonly buildingBgSprite: Sprite
+  /** 香港夜景背景・遠景レイヤー（Issue #66。棟別スプライトの集合） */
+  private readonly bgFarContainer: Container
+  /** 香港夜景背景・中景レイヤー（Issue #66。棟別スプライトの集合） */
+  private readonly bgMidContainer: Container
   /** チューリン スプライト（idle / reading を切り替え） */
   private readonly turingSprite: Sprite
   private readonly turingIdleTex: Texture
@@ -190,8 +209,8 @@ export class PlayScene extends Container {
 
   // ─── PixiJS オブジェクト ──────────────────────────────────────
   private readonly hudGfx = new Graphics()
-  private readonly buildingBgGfx = new Graphics() // 背景矩形（毎フレーム時刻色で再描画）
-  private readonly buildingStaticGfx = new Graphics() // 床ライン・外枠・窓（constructor で1回）
+  private readonly buildingBgGfx = new Graphics() // シャフト背景（毎フレーム時刻色で再描画）
+  private readonly buildingStaticGfx = new Graphics() // 床ライン・外枠（constructor で1回）
   private readonly elevGfx = new Graphics()
   private readonly btnLayerGfx = new Graphics() // ボタン背景
   private readonly timerGfx = new Graphics() // inputタイマーバー
@@ -238,6 +257,23 @@ export class PlayScene extends Container {
       fill: UI_TEXT_PRIMARY,
     }
 
+    // 香港夜景背景（Issue #66）: 遠景・中景の2層を worldContainer より奥に置く。
+    // 素材はビル1棟ずつのスプライト (BG_SPRITES)。ステージ側は透明なので
+    // 視線がこの夜景へ抜ける。カメラへは updateParallax で係数分だけ追随する
+    this.bgFarContainer = new Container()
+    this.bgMidContainer = new Container()
+    for (const entry of BG_SPRITES) {
+      const spr = new Sprite(Texture.from(entry.path))
+      spr.x = entry.x
+      spr.y = entry.y
+      const layer =
+        entry.layer === 'far' ? this.bgFarContainer : this.bgMidContainer
+      layer.addChild(spr)
+    }
+    this.addChild(this.bgFarContainer)
+    this.addChild(this.bgMidContainer)
+    this.updateParallax(0)
+
     // worldContainer（スクロール対象の描画要素を格納）
     this.worldContainer = new Container()
     this.addChild(this.worldContainer)
@@ -266,16 +302,8 @@ export class PlayScene extends Container {
     // ビル断面（背景は毎フレーム更新、静的部分は1回）→ worldContainer へ
     this.worldContainer.addChild(this.buildingBgGfx)
 
-    // ビル背景スプライト（ドット絵上書き用プレースホルダ）
     this.turingIdleTex = Texture.from('/assets/turing-idle.png')
     this.turingReadingTex = Texture.from('/assets/turing-reading.png')
-    this.buildingBgSprite = new Sprite(Texture.from('/assets/building-bg.png'))
-    this.buildingBgSprite.x = 0
-    this.buildingBgSprite.y = BUILDING_TOP
-    this.buildingBgSprite.width = VIEW_W
-    this.buildingBgSprite.height = BUILDING_BOTTOM - BUILDING_TOP
-    this.buildingBgSprite.alpha = 0.18 // プレースホルダは薄く; 本物ドット絵に差し替えたら 1.0 に
-    this.worldContainer.addChild(this.buildingBgSprite)
 
     this.worldContainer.addChild(this.buildingStaticGfx)
     this.drawBuildingStatic()
@@ -347,37 +375,38 @@ export class PlayScene extends Container {
 
   // ─── 静的描画 ──────────────────────────────────────────────────
 
-  /** 時刻に応じたビル背景色を返す */
-  private buildingColorForTime(minutes: number): number {
-    const tod = timeOfDay(minutes)
-    return TIME_PALETTE[tod].bg
-  }
-
   /** シャフト色（時刻に応じて変化） */
   private shaftColorForTime(minutes: number): number {
     const tod = timeOfDay(minutes)
     return SHAFT_PALETTE[tod]
   }
 
-  /** 背景矩形のみ再描画（毎フレーム時刻色で更新） */
+  /**
+   * シャフト背景のみ再描画（毎フレーム時刻色で更新）。
+   *
+   * ビル本体側は塗らない (Issue #66): ステージは透明で、奥の
+   * 香港夜景レイヤー (bgFarContainer / bgMidContainer) が透けて見える。
+   * 遠景は夜景として固定し、時刻変化はシャフト色と HUD にのみ効かせる
+   * (DESIGN.md の九龍城原則「朝でも暗い」と整合)
+   */
   private drawBuildingBg(): void {
     const g = this.buildingBgGfx
     g.clear()
 
-    const bgColor = this.buildingColorForTime(this.state.gameTimeMinutes)
     const shaftColor = this.shaftColorForTime(this.state.gameTimeMinutes)
     const buildingH = this.state.floorCount * this.floorH
-
-    // ビル本体背景
-    g.rect(SHAFT_W, BUILDING_TOP, BUILDING_RIGHT - SHAFT_W, buildingH)
-    g.fill(bgColor)
 
     // シャフト
     g.rect(0, BUILDING_TOP, SHAFT_W, buildingH)
     g.fill(shaftColor)
   }
 
-  /** 床ライン・外枠・窓を描画（constructor で1回のみ） */
+  /**
+   * 床ライン・外枠を描画（constructor で1回のみ）。
+   *
+   * ステージは透明 + 床のみ (Issue #66): 窓などのファサードは描かず、
+   * 床の帯も 1px・半透明に落として遠景の抜けを優先する
+   */
   private drawBuildingStatic(): void {
     const g = this.buildingStaticGfx
     g.clear()
@@ -389,31 +418,13 @@ export class PlayScene extends Container {
     // 各階の床ライン
     for (let f = 1; f <= floorCount; f++) {
       const y = floorToY(f, BUILDING_TOP, floorH, floorCount) + floorH
-      g.rect(0, y - 1, BUILDING_RIGHT, 2)
-      g.fill(COLOR_FLOOR_LINE)
+      g.rect(0, y - 1, BUILDING_RIGHT, 1)
+      g.fill({ color: COLOR_FLOOR_LINE, alpha: FLOOR_LINE_ALPHA })
     }
 
     // 建物外枠
     g.rect(0, BUILDING_TOP, BUILDING_RIGHT, buildingH)
-    g.stroke({ color: COLOR_FLOOR_LINE, width: 2 })
-
-    // 各階番号ラベルと窓
-    for (let f = 1; f <= floorCount; f++) {
-      const floorMidY =
-        floorToY(f, BUILDING_TOP, floorH, floorCount) + floorH / 2
-
-      // 窓（1階は待機エリアなのでなし）
-      if (f > 1) {
-        for (let w = 0; w < 2; w++) {
-          const wx = NAME_X + 10 + w * 50
-          const wy = floorMidY - 7
-          g.rect(wx, wy, 14, 14)
-          g.fill(COLOR_WINDOW_FILL)
-          g.rect(wx, wy, 14, 14)
-          g.stroke({ color: COLOR_WINDOW_STROKE, width: 1 })
-        }
-      }
-    }
+    g.stroke({ color: COLOR_FLOOR_LINE, width: 1, alpha: FLOOR_FRAME_ALPHA })
   }
 
   private buildFloorButtons(): void {
@@ -630,6 +641,7 @@ export class PlayScene extends Container {
     if (totalH <= BUILDING_BOTTOM - BUILDING_TOP) {
       // 全景に収まる場合はスクロールしない
       this.worldContainer.y = 0
+      this.updateParallax(0)
       return
     }
     // エレベーターの現在Y座標（world座標）を中心にカメラを合わせる
@@ -643,6 +655,13 @@ export class PlayScene extends Container {
     const minY = VIEW_H - 8 - (buildingTop + floorCount * floorH)
     const maxY = 0
     this.worldContainer.y = Math.max(minY, Math.min(maxY, targetY))
+    this.updateParallax(this.worldContainer.y)
+  }
+
+  /** 背景レイヤーをカメラの係数分だけ追随させる (Issue #66 パララックス) */
+  private updateParallax(worldY: number): void {
+    this.bgFarContainer.y = bgLayerY(worldY, BG_FAR_PARALLAX)
+    this.bgMidContainer.y = bgLayerY(worldY, BG_MID_PARALLAX)
   }
 
   private drawElevator(): void {

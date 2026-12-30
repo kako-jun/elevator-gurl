@@ -19,6 +19,7 @@ import { TouchManager } from './input/TouchManager'
 import { SoundManager } from './audio/SoundManager'
 import { MuteButton } from './audio/MuteButton'
 import { UI_BG } from './constants/colors'
+import { BG_SPRITES } from './assets/bgLayout'
 import './index.css'
 
 /** 縦長ゲーム共通の論理解像度 (2:3)。 */
@@ -39,7 +40,8 @@ const SCENE_TRANSFORMS = {
 const SPRITE_ASSETS = [
   '/assets/turing-idle.png',
   '/assets/turing-reading.png',
-  '/assets/building-bg.png',
+  // 香港夜景背景 (Issue #66): 棟別スプライト一式
+  ...BG_SPRITES.map(s => s.path),
   '/assets/resident-normal-0.png',
   '/assets/resident-normal-1.png',
   '/assets/resident-elder-0.png',
