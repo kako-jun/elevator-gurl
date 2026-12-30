@@ -6,7 +6,12 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Container } from 'pixi.js'
-import { PlayScene } from './PlayScene'
+import {
+  PlayScene,
+  bgLayerY,
+  BG_FAR_PARALLAX,
+  BG_MID_PARALLAX,
+} from './PlayScene'
 import { KeyboardManager } from '../input/KeyboardManager'
 import { TouchManager } from '../input/TouchManager'
 import type { GameState, Resident, Passenger } from '../game/types'
@@ -762,5 +767,29 @@ describe('PlayScene – ログ上限', () => {
       '4F: 甲4 ↓',
       '5F: 甲5 ↓',
     ])
+  })
+})
+
+describe('香港夜景背景のパララックス (Issue #66)', () => {
+  it('係数は 遠景 0.3 / 中景 0.6 で、遠景のほうが小さい', () => {
+    expect(BG_FAR_PARALLAX).toBe(0.3)
+    expect(BG_MID_PARALLAX).toBe(0.6)
+    expect(BG_FAR_PARALLAX).toBeLessThan(BG_MID_PARALLAX)
+  })
+
+  it('カメラが動いていない (worldY=0) ときは BUILDING_TOP (48) に一致する', () => {
+    expect(bgLayerY(0, BG_FAR_PARALLAX)).toBe(48)
+    expect(bgLayerY(0, BG_MID_PARALLAX)).toBe(48)
+  })
+
+  it('カメラ移動量の係数分だけ追随し、遠景ほど遅れる', () => {
+    // worldY = -200 (カメラが 200px 上を見ている) のとき
+    expect(bgLayerY(-200, BG_FAR_PARALLAX)).toBe(48 - 60)
+    expect(bgLayerY(-200, BG_MID_PARALLAX)).toBe(48 - 120)
+    // 遠景の移動量 < 中景の移動量 < カメラの移動量
+    expect(Math.abs(bgLayerY(-200, BG_FAR_PARALLAX) - 48)).toBeLessThan(
+      Math.abs(bgLayerY(-200, BG_MID_PARALLAX) - 48)
+    )
+    expect(Math.abs(bgLayerY(-200, BG_MID_PARALLAX) - 48)).toBeLessThan(200)
   })
 })
