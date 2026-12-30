@@ -10,6 +10,13 @@ import { BG_SPRITES } from './bgLayout'
 /** public/assets/bg 配下の実ファイル一覧 (Vite の glob で収集) */
 const BG_FILES = import.meta.glob('../../public/assets/bg/**/*.png')
 
+/** パスから期待されるパララックス層 (sky・高層・稜線 = far / 雑居ビル・店舗帯 = mid) */
+function expectedLayer(path: string): 'far' | 'mid' {
+  return path.includes('/towers/') || path.endsWith('/bg/sky.png')
+    ? 'far'
+    : 'mid'
+}
+
 describe('BG_SPRITES (香港夜景背景レイアウト)', () => {
   it('名前が一意である', () => {
     const names = BG_SPRITES.map(e => e.name)
@@ -28,12 +35,27 @@ describe('BG_SPRITES (香港夜景背景レイアウト)', () => {
     }
   })
 
-  it('座標が背景キャンバス (640x904) の範囲内である', () => {
+  it('レイアウトにない孤児 PNG が public 配下に存在しない', () => {
+    const entryPaths = new Set(BG_SPRITES.map(e => `../../public${e.path}`))
+    for (const file of Object.keys(BG_FILES)) {
+      expect(entryPaths.has(file), file).toBe(true)
+    }
+  })
+
+  it('層の付け方がパスと一致する (sky/towers=far, buildings/street=mid)', () => {
+    for (const e of BG_SPRITES) {
+      expect(e.layer, e.name).toBe(expectedLayer(e.path))
+    }
+  })
+
+  it('スプライト全体が背景キャンバス (640x904) の範囲に収まる', () => {
     for (const e of BG_SPRITES) {
       expect(e.x, e.name).toBeGreaterThanOrEqual(0)
-      expect(e.x, e.name).toBeLessThan(640)
       expect(e.y, e.name).toBeGreaterThanOrEqual(0)
-      expect(e.y, e.name).toBeLessThan(904)
+      expect(e.w, e.name).toBeGreaterThan(0)
+      expect(e.h, e.name).toBeGreaterThan(0)
+      expect(e.x + e.w, e.name).toBeLessThanOrEqual(640)
+      expect(e.y + e.h, e.name).toBeLessThanOrEqual(904)
     }
   })
 
@@ -52,17 +74,18 @@ describe('BG_SPRITES (香港夜景背景レイアウト)', () => {
     }
   })
 
-  it('グローは同じ層の全ファサードより後 (描画順) にある', () => {
-    const glowIdx = BG_SPRITES.findIndex(e => e.name.endsWith('-glow'))
-    const streetIdx = BG_SPRITES.findIndex(e => e.name === 'street')
-    const lastBuildingIdx = BG_SPRITES.reduce(
-      (acc, e, i) =>
-        e.layer === 'mid' && !e.name.endsWith('-glow') && e.name !== 'street'
-          ? i
-          : acc,
-      -1
+  it('全てのグローが全ファサードより後、店舗帯は全グローより後にある', () => {
+    const glowIdxs = BG_SPRITES.flatMap((e, i) =>
+      e.name.endsWith('-glow') ? [i] : []
     )
-    expect(glowIdx).toBeGreaterThan(lastBuildingIdx)
-    expect(streetIdx).toBeGreaterThan(glowIdx)
+    const facadeIdxs = BG_SPRITES.flatMap((e, i) =>
+      e.layer === 'mid' && !e.name.endsWith('-glow') && e.name !== 'street'
+        ? [i]
+        : []
+    )
+    const streetIdx = BG_SPRITES.findIndex(e => e.name === 'street')
+    expect(glowIdxs.length).toBeGreaterThan(0)
+    expect(Math.min(...glowIdxs)).toBeGreaterThan(Math.max(...facadeIdxs))
+    expect(streetIdx).toBeGreaterThan(Math.max(...glowIdxs))
   })
 })

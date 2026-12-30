@@ -793,3 +793,63 @@ describe('香港夜景背景のパララックス (Issue #66)', () => {
     expect(Math.abs(bgLayerY(-200, BG_MID_PARALLAX) - 48)).toBeLessThan(200)
   })
 })
+
+describe('PlayScene – カメラと背景パララックスの結合 (Issue #66)', () => {
+  let scene: PlayScene
+
+  beforeEach(() => {
+    scene = new PlayScene()
+  })
+
+  afterEach(() => {
+    if (!scene.destroyed) scene.destroy()
+  })
+
+  type CameraInternals = {
+    state: GameState
+    floorH: number
+    worldContainer: { y: number }
+    bgFarContainer: { y: number }
+    bgMidContainer: { y: number }
+    updateCamera: () => void
+  }
+  const internals = (): CameraInternals => scene as unknown as CameraInternals
+
+  /** スクロール分岐に入る状態にする (MIN_FLOOR_H 52 × 20階 = 1040 > 表示 904) */
+  function injectScrollingState(s: CameraInternals): void {
+    const state = makeState({ floorCount: 20 })
+    state.elevator.currentFloor = 1 // 最下階にいるとカメラが最も上を向く
+    s.state = state
+    s.floorH = 52
+  }
+
+  it('スクロール時は背景レイヤーが係数分だけカメラに追随する', () => {
+    const s = internals()
+    injectScrollingState(s)
+    s.updateCamera()
+    expect(s.worldContainer.y).toBeLessThan(0)
+    expect(s.bgFarContainer.y).toBe(
+      bgLayerY(s.worldContainer.y, BG_FAR_PARALLAX)
+    )
+    expect(s.bgMidContainer.y).toBe(
+      bgLayerY(s.worldContainer.y, BG_MID_PARALLAX)
+    )
+    // 実際に動いていること (基準位置 48 のままではない)
+    expect(s.bgFarContainer.y).not.toBe(48)
+    expect(s.bgMidContainer.y).not.toBe(48)
+  })
+
+  it('全景に収まる階数に戻ると背景レイヤーも基準位置に戻る', () => {
+    const s = internals()
+    injectScrollingState(s)
+    s.updateCamera()
+    expect(s.bgMidContainer.y).not.toBe(48)
+
+    s.state = makeState({ floorCount: 8 })
+    s.floorH = (952 - 48) / 8
+    s.updateCamera()
+    expect(s.worldContainer.y).toBe(0)
+    expect(s.bgFarContainer.y).toBe(48)
+    expect(s.bgMidContainer.y).toBe(48)
+  })
+})

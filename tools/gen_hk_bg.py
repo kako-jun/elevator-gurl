@@ -20,6 +20,8 @@ kako 指示 (2026-12-30) の反映:
 
 解像度は論理サイズそのまま 640x904 (= ビル表示領域 640x(952-48)) で描く。
 再生成: python3 tools/gen_hk_bg.py (要 Pillow)
+注意: 看板のグリフは Noto Sans CJK Bold の字形に依存する。フォントの
+版が変わると PNG が変わりうるため、再生成時は差分を確認すること。
 """
 import os
 import random
@@ -29,13 +31,23 @@ W, H = 640, 904
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "public", "assets", "bg") + "/"
 LAYOUT = os.path.join(ROOT, "src", "assets", "bgLayout.ts")
-FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
+_FONT_CANDIDATES = [
+    os.environ.get("HK_BG_FONT"),
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
+]
+FONT = next((p for p in _FONT_CANDIDATES if p and os.path.exists(p)), None)
+if FONT is None:
+    raise SystemExit(
+        "Noto Sans CJK Bold が見つかりません。環境変数 HK_BG_FONT でパスを指定してください"
+    )
 
 WARM = [(255, 196, 107), (255, 216, 150), (255, 178, 92), (255, 205, 110), (255, 188, 96)]
 COOL = [(168, 216, 232), (140, 200, 220), (190, 225, 235)]
 NEON = [(255, 47, 136), (25, 227, 208), (255, 110, 60), (255, 84, 112), (255, 190, 60)]
 
-layout = []  # (name, path, layer, x, y) の描画順リスト
+layout = []  # (name, path, layer, x, y, w, h) の描画順リスト
 glow_layout = []  # 棟ごとのグローは全棟のファサードより後に描く (隣棟への滲み再現のため)
 
 
@@ -63,7 +75,15 @@ def register(img, name, rel_path, layer, defer=False):
         raise ValueError(f"empty layer: {name}")
     os.makedirs(os.path.dirname(OUT + rel_path), exist_ok=True)
     img.crop(bbox).save(OUT + rel_path)
-    entry = (name, "/assets/bg/" + rel_path, layer, bbox[0], bbox[1])
+    entry = (
+        name,
+        "/assets/bg/" + rel_path,
+        layer,
+        bbox[0],
+        bbox[1],
+        bbox[2] - bbox[0],
+        bbox[3] - bbox[1],
+    )
     (glow_layout if defer else layout).append(entry)
 
 
@@ -546,13 +566,18 @@ lines = [
     "  x: number",
     "  /** 背景キャンバス上の Y (切り出し原点) */",
     "  y: number",
+    "  /** スプライトの幅 */",
+    "  w: number",
+    "  /** スプライトの高さ */",
+    "  h: number",
     "}",
     "",
     "export const BG_SPRITES: readonly BgSpriteEntry[] = [",
 ]
-for name, path, layer, x, y in layout:
+for name, path, layer, x, y, w, h in layout:
     one_line = (
-        f"  {{ name: '{name}', path: '{path}', layer: '{layer}', x: {x}, y: {y} }},"
+        f"  {{ name: '{name}', path: '{path}', layer: '{layer}',"
+        f" x: {x}, y: {y}, w: {w}, h: {h} }},"
     )
     if len(one_line) <= 80:  # prettier の printWidth に合わせる
         lines.append(one_line)
@@ -564,6 +589,8 @@ for name, path, layer, x, y in layout:
             f"    layer: '{layer}',",
             f"    x: {x},",
             f"    y: {y},",
+            f"    w: {w},",
+            f"    h: {h},",
             "  },",
         ]
 lines.append("]")

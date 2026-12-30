@@ -17,16 +17,30 @@ export interface BgSpriteEntry {
   x: number
   /** 背景キャンバス上の Y (切り出し原点) */
   y: number
+  /** スプライトの幅 */
+  w: number
+  /** スプライトの高さ */
+  h: number
 }
 
 export const BG_SPRITES: readonly BgSpriteEntry[] = [
-  { name: 'sky', path: '/assets/bg/sky.png', layer: 'far', x: 0, y: 0 },
+  {
+    name: 'sky',
+    path: '/assets/bg/sky.png',
+    layer: 'far',
+    x: 0,
+    y: 0,
+    w: 640,
+    h: 904,
+  },
   {
     name: 'f01-slab',
     path: '/assets/bg/towers/f01-slab.png',
     layer: 'far',
     x: 0,
     y: 120,
+    w: 65,
+    h: 501,
   },
   {
     name: 'f02-spire',
@@ -34,6 +48,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'far',
     x: 58,
     y: 30,
+    w: 57,
+    h: 591,
   },
   {
     name: 'f03-stepped',
@@ -41,6 +57,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'far',
     x: 108,
     y: 104,
+    w: 85,
+    h: 517,
   },
   {
     name: 'f04-twin',
@@ -48,6 +66,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'far',
     x: 186,
     y: 36,
+    w: 63,
+    h: 585,
   },
   {
     name: 'f05-crane',
@@ -55,6 +75,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'far',
     x: 236,
     y: 100,
+    w: 99,
+    h: 521,
   },
   {
     name: 'f06-spire',
@@ -62,6 +84,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'far',
     x: 328,
     y: 42,
+    w: 59,
+    h: 579,
   },
   {
     name: 'f07-slab',
@@ -69,6 +93,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'far',
     x: 380,
     y: 132,
+    w: 81,
+    h: 489,
   },
   {
     name: 'f08-stepped',
@@ -76,6 +102,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'far',
     x: 454,
     y: 28,
+    w: 65,
+    h: 593,
   },
   {
     name: 'f09-twin',
@@ -83,6 +111,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'far',
     x: 512,
     y: 128,
+    w: 71,
+    h: 493,
   },
   {
     name: 'f10-spire',
@@ -90,6 +120,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'far',
     x: 576,
     y: 56,
+    w: 64,
+    h: 565,
   },
   {
     name: 'ridge-1',
@@ -97,6 +129,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'far',
     x: 0,
     y: 300,
+    w: 91,
+    h: 401,
   },
   {
     name: 'ridge-2',
@@ -104,6 +138,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'far',
     x: 96,
     y: 334,
+    w: 71,
+    h: 367,
   },
   {
     name: 'ridge-3',
@@ -111,6 +147,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'far',
     x: 430,
     y: 316,
+    w: 85,
+    h: 385,
   },
   {
     name: 'ridge-4',
@@ -118,6 +156,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'far',
     x: 520,
     y: 360,
+    w: 67,
+    h: 341,
   },
   {
     name: 'ridge-5',
@@ -125,6 +165,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'far',
     x: 592,
     y: 316,
+    w: 48,
+    h: 385,
   },
   {
     name: 'b1-corner-tonglau',
@@ -132,6 +174,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'mid',
     x: 0,
     y: 444,
+    w: 103,
+    h: 460,
   },
   {
     name: 'b2-green-tile',
@@ -139,6 +183,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'mid',
     x: 98,
     y: 401,
+    w: 109,
+    h: 503,
   },
   {
     name: 'b3-narrow-ac',
@@ -146,6 +192,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'mid',
     x: 202,
     y: 472,
+    w: 93,
+    h: 432,
   },
   {
     name: 'b4-ghost-ad',
@@ -153,6 +201,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'mid',
     x: 290,
     y: 412,
+    w: 163,
+    h: 492,
   },
   {
     name: 'b5-round-windows',
@@ -160,6 +210,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'mid',
     x: 422,
     y: 514,
+    w: 97,
+    h: 390,
   },
   {
     name: 'b6-fire-stairs',
@@ -167,6 +219,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'mid',
     x: 514,
     y: 418,
+    w: 126,
+    h: 486,
   },
   {
     name: 'b1-corner-tonglau-glow',
@@ -174,6 +228,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'mid',
     x: 58,
     y: 552,
+    w: 47,
+    h: 113,
   },
   {
     name: 'b2-green-tile-glow',
@@ -181,6 +237,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'mid',
     x: 92,
     y: 554,
+    w: 69,
+    h: 45,
   },
   {
     name: 'b3-narrow-ac-glow',
@@ -188,6 +246,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'mid',
     x: 198,
     y: 552,
+    w: 71,
+    h: 229,
   },
   {
     name: 'b4-ghost-ad-glow',
@@ -195,6 +255,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'mid',
     x: 288,
     y: 406,
+    w: 93,
+    h: 281,
   },
   {
     name: 'b5-round-windows-glow',
@@ -202,6 +264,8 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'mid',
     x: 418,
     y: 592,
+    w: 103,
+    h: 147,
   },
   {
     name: 'b6-fire-stairs-glow',
@@ -209,6 +273,16 @@ export const BG_SPRITES: readonly BgSpriteEntry[] = [
     layer: 'mid',
     x: 510,
     y: 612,
+    w: 45,
+    h: 107,
   },
-  { name: 'street', path: '/assets/bg/street.png', layer: 'mid', x: 0, y: 560 },
+  {
+    name: 'street',
+    path: '/assets/bg/street.png',
+    layer: 'mid',
+    x: 0,
+    y: 560,
+    w: 640,
+    h: 344,
+  },
 ]
