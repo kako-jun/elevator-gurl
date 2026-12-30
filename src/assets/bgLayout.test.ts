@@ -4,11 +4,23 @@
  * BG_SPRITES は tools/gen_hk_bg.py の生成物。素材ファイルとの
  * ずれ (レイアウトにあるのに PNG がない等) をここで検出する。
  */
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { BG_SPRITES } from './bgLayout'
 
 /** public/assets/bg 配下の実ファイル一覧 (Vite の glob で収集) */
 const BG_FILES = import.meta.glob('../../public/assets/bg/**/*.png')
+
+const PUBLIC_DIR = fileURLToPath(new URL('../../public', import.meta.url))
+
+/** PNG の IHDR から実寸 (幅・高さ) を読む */
+function pngSize(path: string): { w: number; h: number } {
+  const bytes = readFileSync(`${PUBLIC_DIR}${path}`)
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  // PNG: 8バイトのシグネチャ + IHDR (長さ4 + 型4) の後に幅・高さ (各4バイト BE)
+  return { w: view.getUint32(16), h: view.getUint32(20) }
+}
 
 /** パスから期待されるパララックス層 (sky・高層・稜線 = far / 雑居ビル・店舗帯 = mid) */
 function expectedLayer(path: string): 'far' | 'mid' {
@@ -56,6 +68,12 @@ describe('BG_SPRITES (香港夜景背景レイアウト)', () => {
       expect(e.h, e.name).toBeGreaterThan(0)
       expect(e.x + e.w, e.name).toBeLessThanOrEqual(640)
       expect(e.y + e.h, e.name).toBeLessThanOrEqual(904)
+    }
+  })
+
+  it('w/h が実 PNG の寸法と一致する', () => {
+    for (const e of BG_SPRITES) {
+      expect(pngSize(e.path), e.name).toEqual({ w: e.w, h: e.h })
     }
   })
 

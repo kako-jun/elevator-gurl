@@ -13,7 +13,7 @@ kako 指示 (2026-12-30) の反映:
 出力:
 - public/assets/bg/sky.png                夜空 (グラデ・星・三日月・山影)
 - public/assets/bg/towers/f01-*.png ...   遠景高層 (棟別)
-- public/assets/bg/towers/ridge-*.png     中景の稜線の塔 (棟別)
+- public/assets/bg/towers/ridge-*.png     稜線の塔 (棟別。パララックス層は far)
 - public/assets/bg/buildings/b1-*.png ... 中景の雑居ビル (棟別)
 - public/assets/bg/street.png             電線 + 路面の店舗帯
 - src/assets/bgLayout.ts                  上記の配置レイアウト (生成物)
@@ -235,7 +235,7 @@ far_tower("f10-spire", 576, 76, 110, (12, 12, 30), 310, "spire")
 
 
 def mid_ridge_tower(name, x, bw, top, tone, seed):
-    """中景の稜線 (高層と雑居ビルの間) の塔。棟別スプライト"""
+    """稜線 (高層と雑居ビルの間) の塔。棟別スプライト (層は far)"""
     img, d = new_layer()
     x1 = x + bw
     d.rectangle([x, top, x1, 700], fill=tone + (255,))
