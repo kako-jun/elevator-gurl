@@ -1,5 +1,10 @@
 # elevator-gurl (電梯姐姐 / ヱレベヰターガール)
 
+<p>
+  <a href="https://nostalgic.llll-ll.com"><img src="https://api.nostalgic.llll-ll.com/visit?action=increment&id=github-3b7c03ee&format=image&theme=github" alt="Visitors" align="middle"></a>
+  <a href="https://nostalgic.llll-ll.com/yokoso"><img src="https://api.nostalgic.llll-ll.com/yokoso?action=get&id=github-3b7c03ee&format=image" alt="Welcome" align="middle"></a>
+</p>
+
 主人公 "チューリン" が中国のエレベーターガールを務める、時間内運搬スコアアタック型のスマホ縦比率ゲーム。
 高速エレベーター・地震・子供のイタズラ・キレやすい老人など、増えていく面 (ブルジュ・ハリファ / 大震度地下 など) と
 増えていくエレベーターをどう捌くか、ガンビット風に自分でルールを編み出して遊ぶ。
