@@ -3,9 +3,10 @@
  *
  * jsdom 環境での Graphics 描画は動かないが、
  * attachInputs のコマンドハンドリングと reset() の動作を確認する。
+ * 任意局面のセットアップは public な PlayScene.initWithState(state) を使う。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Container } from 'pixi.js'
+import { Container, Graphics } from 'pixi.js'
 import {
   PlayScene,
   bgLayerY,
@@ -17,7 +18,6 @@ import { TouchManager } from '../input/TouchManager'
 import type { GameState, Resident, Passenger } from '../game/types'
 import {
   BOARDING_MS,
-  INPUT_TIMEOUT_MS,
   TUITION_GOAL,
   buildDoorCloseLogLines as buildLogLinesPure,
   logKindForPressedBy,
@@ -83,6 +83,174 @@ describe('PlayScene', () => {
   })
 })
 
+// ─── initWithState のテスト (Issue #2) ───────────────────────────────────────
+
+describe('PlayScene – initWithState (Issue #2)', () => {
+  let scene: PlayScene
+
+  beforeEach(() => {
+    scene = new PlayScene()
+  })
+
+  afterEach(() => {
+    if (!scene.destroyed) scene.destroy()
+  })
+
+  it('任意 state の money / score がそのまま反映される', () => {
+    scene.initWithState(makeState({ money: 500, score: 1234 }))
+    expect(scene.getMoney()).toBe(500)
+    expect(scene.getScore()).toBe(1234)
+  })
+
+  it('任意 state から update() を回してゲームを進められる（再開）', () => {
+    const r = makeResident('A', '甲', 2)
+    scene.initWithState(
+      makeState({
+        waitingQueue: [r],
+        elevator: {
+          phase: 'boarding',
+          currentFloor: 1,
+          nextStopFloor: null,
+          doorTimerMs: BOARDING_MS,
+        },
+      })
+    )
+    // boarding 満了 → 待機客が乗り込み input フェーズへ進む
+    scene.update(BOARDING_MS)
+    expect(scene.getMoney()).toBeGreaterThan(0)
+    const phaseText = (scene as unknown as { phaseText: { text: string } })
+      .phaseText.text
+    expect(phaseText).toBe('行き先を押せ')
+  })
+
+  it('floorCount の異なる state では違法建築ログが出ない（prevFloorCount 同期）', () => {
+    scene.initWithState(makeState({ floorCount: 12 }))
+    scene.update(0)
+    expect(scene.getLogLines()).toEqual([])
+  })
+
+  it('door_open 局面から再開すると乗降オーバーレイが復元表示される', () => {
+    const r = makeResident('A', '甲', 2)
+    scene.initWithState(
+      makeState({
+        waitingQueue: [r],
+        elevator: {
+          phase: 'door_open',
+          currentFloor: 1,
+          nextStopFloor: null,
+          doorTimerMs: 1200,
+        },
+      })
+    )
+    scene.update(0)
+    expect(getOverlayLines(scene).some(l => l.text === '↑ 甲')).toBe(true)
+  })
+
+  it('ゲームオーバー局面で初期化し直すとコールバックが再び発火する', () => {
+    const onGameOver = vi.fn()
+    scene.setGameOverCallback(onGameOver)
+    const over = makeState({ isGameOver: true, isClear: false })
+
+    scene.initWithState(over)
+    scene.update(0)
+    expect(onGameOver).toHaveBeenCalledTimes(1)
+
+    // 別セッションとして同じ局面から起動し直したら再度発火する
+    scene.initWithState(over)
+    scene.update(0)
+    expect(onGameOver).toHaveBeenCalledTimes(2)
+  })
+
+  it('汚れたセッションから initWithState すると前セッションの一時表示がクリアされ新しい state が効く', () => {
+    type Internals = {
+      phaseText: { text: string }
+      boardingOverlayGfx: Graphics
+      logGfx: Graphics
+      timerGfx: Graphics
+      boardingOverlayTexts: Array<{ visible: boolean }>
+      logTextPool: Array<{ visible: boolean }>
+      waitingTextPool: Array<{ visible: boolean }>
+      waitingSpritePool: Array<{ visible: boolean }>
+    }
+    const s = scene as unknown as Internals
+    const gfxInstructions = (g: Graphics): number =>
+      (g as unknown as { context: { instructions: unknown[] } }).context
+        .instructions.length
+
+    // ランダムイベント (Math.random 依存) を止めて遷移を決定論化する
+    vi.spyOn(Math, 'random').mockReturnValue(0.99)
+
+    // 1セッション目を同じシーンで進める: 3F で客を降ろして降車ログを
+    // 積み、1F へ戻って input フェーズ（タイマーバー描画中）まで進める
+    const alighting = makeResident('A', '甲', 3)
+    const waiting = makeResident('W', '待', 5)
+    scene.initWithState(
+      makeState({
+        waitingQueue: [waiting],
+        passengers: [
+          { resident: alighting, targetFloor: 3, pressedBy: 'player' },
+        ],
+        elevator: {
+          phase: 'door_open',
+          currentFloor: 3,
+          nextStopFloor: null,
+          doorTimerMs: 1200,
+        },
+      })
+    )
+    scene.update(0) // door_open: 乗降オーバーレイを描画する
+    scene.update(1200) // 閉扉: 降車ログが積まれる
+    for (let i = 0; i < 300 && s.phaseText.text !== '行き先を押せ'; i++) {
+      scene.update(100)
+    }
+
+    // 前セッションの一時表示が残っている（汚れた状態）ことを確認する
+    expect(s.phaseText.text).toBe('行き先を押せ')
+    expect(scene.getLogLines().map(l => l.text)).toEqual(['3F: 甲 ↓'])
+    expect(s.logTextPool.some(t => t.visible)).toBe(true)
+    expect(gfxInstructions(s.timerGfx)).toBeGreaterThan(0)
+
+    vi.restoreAllMocks()
+    const clearSpies = [
+      vi.spyOn(s.boardingOverlayGfx, 'clear'),
+      vi.spyOn(s.logGfx, 'clear'),
+      vi.spyOn(s.timerGfx, 'clear'),
+    ]
+
+    // 同じシーンへ新しい state で initWithState する（update はまだ回さない）
+    scene.initWithState(makeState({ money: 777, score: 555 }))
+
+    // ログ・オーバーレイ等の前セッションの一時表示がクリアされている
+    expect(scene.getLogLines()).toEqual([])
+    expect(getOverlayLines(scene)).toEqual([])
+    expect(s.logTextPool.every(t => !t.visible)).toBe(true)
+    expect(s.boardingOverlayTexts.every(t => !t.visible)).toBe(true)
+    expect(s.waitingTextPool.every(t => !t.visible)).toBe(true)
+    expect(s.waitingSpritePool.every(sp => !sp.visible)).toBe(true)
+    // 描画済み Graphics も init 時点で消えている（次の update を待たない）
+    for (const spy of clearSpies) {
+      expect(spy).toHaveBeenCalled()
+    }
+    expect(gfxInstructions(s.timerGfx)).toBe(0)
+    expect(gfxInstructions(s.boardingOverlayGfx)).toBe(0)
+    expect(gfxInstructions(s.logGfx)).toBe(0)
+
+    // 新しい state が効いている
+    expect(scene.getMoney()).toBe(777)
+    expect(scene.getScore()).toBe(555)
+
+    vi.restoreAllMocks()
+  })
+
+  it('reset() は initWithState(createInitialState()) と同じ初期状態に戻る', () => {
+    scene.initWithState(makeState({ money: 500, mistakes: 3 }))
+    scene.reset()
+    expect(scene.getMoney()).toBe(0)
+    expect(scene.getScore()).toBe(0)
+    expect(scene.destroyed).toBe(false)
+  })
+})
+
 // ─── boardingOverlayLines のテスト ───────────────────────────────────────────
 
 /** テスト用住民ファクトリ */
@@ -117,20 +285,13 @@ function makeState(overrides: Partial<GameState>): GameState {
 }
 
 /**
- * PlayScene の state と prevPhase を直接書き換えてから update(0) を呼ぶことで
+ * initWithState(state) で任意局面から起動し、update(0) を呼ぶことで
  * detectPhaseChange → boardingOverlayLines の結果を検証する。
+ * initWithState は prevPhase を null に戻すため、現在フェーズへの
+ * 遷移として検知され、door_open 局面ではオーバーレイが生成される。
  */
-function injectAndUpdate(
-  scene: PlayScene,
-  state: GameState,
-  prevPhase: GameState['elevator']['phase'] | null
-): void {
-  const s = scene as unknown as {
-    state: GameState
-    prevPhase: typeof prevPhase
-  }
-  s.state = state
-  s.prevPhase = prevPhase
+function injectAndUpdate(scene: PlayScene, state: GameState): void {
+  scene.initWithState(state)
   scene.update(0)
 }
 
@@ -164,7 +325,7 @@ describe('PlayScene – boardingOverlayLines (A/B/D/E 群)', () => {
         doorTimerMs: 1200,
       },
     })
-    injectAndUpdate(scene, state, 'moving_up')
+    injectAndUpdate(scene, state)
     const lines = getOverlayLines(scene)
     expect(lines.some(l => l.text === '↑ 甲')).toBe(true)
     expect(lines.some(l => l.text === '↑ 乙')).toBe(true)
@@ -185,7 +346,7 @@ describe('PlayScene – boardingOverlayLines (A/B/D/E 群)', () => {
         doorTimerMs: 1200,
       },
     })
-    injectAndUpdate(scene, state, 'moving_up')
+    injectAndUpdate(scene, state)
     const lines = getOverlayLines(scene)
     expect(lines.length).toBe(3)
     expect(lines.every(l => !l.text.startsWith('...'))).toBe(true)
@@ -207,7 +368,7 @@ describe('PlayScene – boardingOverlayLines (A/B/D/E 群)', () => {
         doorTimerMs: 1200,
       },
     })
-    injectAndUpdate(scene, state, 'moving_up')
+    injectAndUpdate(scene, state)
     const lines = getOverlayLines(scene)
     expect(lines.length).toBe(4)
     expect(lines[3].text).toBe('...他1人')
@@ -223,7 +384,7 @@ describe('PlayScene – boardingOverlayLines (A/B/D/E 群)', () => {
         doorTimerMs: 1200,
       },
     })
-    injectAndUpdate(scene, state, 'moving_up')
+    injectAndUpdate(scene, state)
     expect(getOverlayLines(scene)).toEqual([])
   })
 
@@ -243,7 +404,7 @@ describe('PlayScene – boardingOverlayLines (A/B/D/E 群)', () => {
         doorTimerMs: 1200,
       },
     })
-    injectAndUpdate(scene, state, 'moving_up')
+    injectAndUpdate(scene, state)
     const lines = getOverlayLines(scene)
     expect(lines.some(l => l.text === '↓ 甲')).toBe(true)
   })
@@ -260,7 +421,7 @@ describe('PlayScene – boardingOverlayLines (A/B/D/E 群)', () => {
         doorTimerMs: 1200,
       },
     })
-    injectAndUpdate(scene, state, 'moving_up')
+    injectAndUpdate(scene, state)
     const lines = getOverlayLines(scene)
     expect(lines.some(l => l.text === '↑ 甲 (3F)')).toBe(true)
   })
@@ -283,7 +444,7 @@ describe('PlayScene – boardingOverlayLines (A/B/D/E 群)', () => {
         doorTimerMs: 1200,
       },
     })
-    injectAndUpdate(scene, state, 'moving_up')
+    injectAndUpdate(scene, state)
     const lines = getOverlayLines(scene)
     const downIdx = lines.findIndex(l => l.text.startsWith('↓'))
     const upIdx = lines.findIndex(l => l.text.startsWith('↑'))
@@ -303,7 +464,7 @@ describe('PlayScene – boardingOverlayLines (A/B/D/E 群)', () => {
         doorTimerMs: 1200,
       },
     })
-    injectAndUpdate(scene, state, 'moving_up')
+    injectAndUpdate(scene, state)
     expect(getOverlayLines(scene)).toEqual([])
   })
 
@@ -325,7 +486,7 @@ describe('PlayScene – boardingOverlayLines (A/B/D/E 群)', () => {
         doorTimerMs: 1200,
       },
     })
-    injectAndUpdate(scene, state, 'moving_up')
+    injectAndUpdate(scene, state)
     const lines = getOverlayLines(scene)
     // 乗車行（↑）は出ないはず（降車行は targetFloor=1 なので 3F では出ない）
     expect(lines.filter(l => l.text.startsWith('↑'))).toHaveLength(0)
@@ -337,6 +498,7 @@ describe('PlayScene – boardingOverlayLines (A/B/D/E 群)', () => {
     // まず door_open で lines を生成する
     const r = makeResident('A', '甲', 2)
     const stateOpen = makeState({
+      residents: [r],
       waitingQueue: [r],
       elevator: {
         phase: 'door_open',
@@ -345,64 +507,35 @@ describe('PlayScene – boardingOverlayLines (A/B/D/E 群)', () => {
         doorTimerMs: 1200,
       },
     })
-    injectAndUpdate(scene, stateOpen, 'moving_down')
+    injectAndUpdate(scene, stateOpen)
 
     // lines が生成されたことを確認
     expect(getOverlayLines(scene).length).toBeGreaterThan(0)
 
-    // 次フェーズに遷移（door_open → moving_up）
-    const stateNext = makeState({
-      waitingQueue: [r],
-      elevator: {
-        phase: 'moving_up',
-        currentFloor: 1,
-        nextStopFloor: 2,
-        doorTimerMs: 0,
-      },
-    })
-    injectAndUpdate(scene, stateNext, 'door_open')
+    // 扉タイマーを満了させて実際に次フェーズへ遷移させる
+    scene.update(1200)
 
     expect(getOverlayLines(scene)).toEqual([])
   })
 
-  it('B-2: door_open を介さない遷移では boardingOverlayLines は変化しない', () => {
-    // まず door_open で lines を生成する
+  it('B-2: door_open を介さない boarding → input 遷移では boardingOverlayLines は生成されず空のまま', () => {
+    // boarding 局面から起動（door_open を介さない）
     const r = makeResident('A', '甲', 2)
-    const stateOpen = makeState({
+    const stateBoarding = makeState({
       waitingQueue: [r],
       elevator: {
-        phase: 'door_open',
+        phase: 'boarding',
         currentFloor: 1,
         nextStopFloor: null,
-        doorTimerMs: 1200,
+        doorTimerMs: BOARDING_MS,
       },
     })
-    injectAndUpdate(scene, stateOpen, 'moving_down')
-    const linesBefore = [...getOverlayLines(scene)]
-    expect(linesBefore.length).toBeGreaterThan(0)
+    injectAndUpdate(scene, stateBoarding)
+    expect(getOverlayLines(scene)).toEqual([])
 
-    // boarding → input 遷移（door_open を介さない）
-    const stateInput = makeState({
-      waitingQueue: [],
-      elevator: {
-        phase: 'input',
-        currentFloor: 1,
-        nextStopFloor: null,
-        doorTimerMs: INPUT_TIMEOUT_MS,
-      },
-    })
-    // prevPhase を boarding にして boarding → input 遷移を再現
-    const s = scene as unknown as {
-      state: GameState
-      prevPhase: string | null
-      boardingOverlayLines: Array<{ text: string }>
-    }
-    s.state = stateInput
-    s.prevPhase = 'boarding'
-    scene.update(0)
-
-    // lines は変化していないはず（クリアも書き換えもされない）
-    expect(getOverlayLines(scene)).toEqual(linesBefore)
+    // boarding タイマー満了で input へ遷移しても lines は生成されない
+    scene.update(BOARDING_MS)
+    expect(getOverlayLines(scene)).toEqual([])
   })
 
   // ── D 群: リセット後の残留 ────────────────────────────────────────────────
@@ -419,7 +552,7 @@ describe('PlayScene – boardingOverlayLines (A/B/D/E 群)', () => {
         doorTimerMs: 1200,
       },
     })
-    injectAndUpdate(scene, stateOpen, 'moving_down')
+    injectAndUpdate(scene, stateOpen)
     expect(getOverlayLines(scene).length).toBeGreaterThan(0)
 
     scene.reset()
@@ -438,7 +571,7 @@ describe('PlayScene – boardingOverlayLines (A/B/D/E 群)', () => {
         doorTimerMs: 1200,
       },
     })
-    injectAndUpdate(scene, stateOpen, 'moving_down')
+    injectAndUpdate(scene, stateOpen)
 
     scene.reset()
     // reset 後の update（初期 boarding フェーズ）
@@ -460,25 +593,11 @@ describe('PlayScene – boardingOverlayLines (A/B/D/E 群)', () => {
         doorTimerMs: 1200,
       },
     })
-    injectAndUpdate(scene, stateOpen, 'moving_down')
+    injectAndUpdate(scene, stateOpen)
     const linesBefore = [...getOverlayLines(scene)]
     expect(linesBefore.length).toBeGreaterThan(0)
 
-    // 同じ door_open フェーズを再送（prevPhase も door_open）
-    // waitingQueue を変えても lines は書き換わらないはず
-    const r2 = makeResident('B', '乙', 3)
-    const stateOpenAgain = makeState({
-      waitingQueue: [r2, r2, r2, r2], // 変化させる
-      elevator: {
-        phase: 'door_open',
-        currentFloor: 1,
-        nextStopFloor: null,
-        doorTimerMs: 1200,
-      },
-    })
-    const s = scene as unknown as { state: GameState; prevPhase: string | null }
-    s.state = stateOpenAgain
-    s.prevPhase = 'door_open' // 同一フェーズ
+    // 同じ door_open フェーズのまま再度 update しても lines は書き換わらない
     scene.update(0)
 
     expect(getOverlayLines(scene)).toEqual(linesBefore)
@@ -487,20 +606,9 @@ describe('PlayScene – boardingOverlayLines (A/B/D/E 群)', () => {
 
 // ─── PlayScene – クリアコールバック / 二重発火防止 / HUD残額 ──────────────
 
-/** PlayScene の内部状態と _gameOverFired を直接書き換えるヘルパー */
-function injectStateAndFire(
-  scene: PlayScene,
-  state: GameState,
-  gameOverFired = false
-): void {
-  const s = scene as unknown as {
-    state: GameState
-    prevPhase: GameState['elevator']['phase'] | null
-    _gameOverFired: boolean
-  }
-  s.state = state
-  s.prevPhase = state.elevator.phase
-  s._gameOverFired = gameOverFired
+/** initWithState(state) で任意局面から起動し、update(0) でコールバック発火を検証する */
+function injectStateAndFire(scene: PlayScene, state: GameState): void {
+  scene.initWithState(state)
   scene.update(0)
 }
 
@@ -726,39 +834,34 @@ describe('PlayScene – ログ上限', () => {
     if (!scene.destroyed) scene.destroy()
   })
 
-  function injectDoorCloseTransition(
-    prevPassengers: Passenger[],
-    currentFloor: number
-  ): void {
-    const s = scene as unknown as {
-      state: GameState
-      prevPhase: GameState['elevator']['phase'] | null
-      prevPassengers: Passenger[]
-    }
-    s.state = makeState({
-      passengers: [],
-      elevator: {
-        phase: 'moving_up',
-        currentFloor,
-        nextStopFloor: null,
-        doorTimerMs: 0,
-      },
-    })
-    s.prevPhase = 'door_open'
-    s.prevPassengers = prevPassengers
-    scene.update(0)
-  }
-
   it('H-4: ログが4件になると先頭が shift されて3件以内に収まる', () => {
-    // door_open → 次フェーズ遷移を4回重ねて4件積む
+    // 2F〜5F にそれぞれ降りる客を乗せ、上昇しながら各階で実際に
+    // 扉を開閉させて4件の降車ログを積む（initWithState は1回だけ。
+    // 再初期化するとログもクリアされるため、1セッション内で積む）。
+    // ランダムイベント (Math.random 依存) を止めてログ生成を決定論化する。
+    vi.spyOn(Math, 'random').mockReturnValue(0.99)
+    const passengers: Passenger[] = [2, 3, 4, 5].map(floor => ({
+      resident: makeResident(`R${floor}`, `甲${floor}`, 8),
+      targetFloor: floor,
+      pressedBy: 'player',
+    }))
+    scene.initWithState(
+      makeState({
+        residents: [makeResident('Dummy', '丙', 8)],
+        passengers,
+        elevator: {
+          phase: 'moving_up',
+          currentFloor: 1,
+          nextStopFloor: 2,
+          doorTimerMs: 0,
+        },
+      })
+    )
     for (let floor = 2; floor <= 5; floor++) {
-      const p: Passenger = {
-        resident: makeResident(`R${floor}`, `甲${floor}`, floor),
-        targetFloor: floor,
-        pressedBy: 'player',
-      }
-      injectDoorCloseTransition([p], floor)
+      scene.update(500) // 1階分上昇して目標階に到着 → door_open
+      scene.update(1200) // 扉タイマー満了 → 閉扉して降車ログ生成
     }
+    vi.restoreAllMocks()
     const logs = scene.getLogLines()
     expect(logs.length).toBe(3)
     // 最も古い1件（2F）が shift で落ち、残りが生成順に残る
@@ -806,8 +909,6 @@ describe('PlayScene – カメラと背景パララックスの結合 (Issue #66
   })
 
   type CameraInternals = {
-    state: GameState
-    floorH: number
     worldContainer: { y: number }
     bgFarContainer: { y: number }
     bgMidContainer: { y: number }
@@ -816,16 +917,16 @@ describe('PlayScene – カメラと背景パララックスの結合 (Issue #66
   const internals = (): CameraInternals => scene as unknown as CameraInternals
 
   /** スクロール分岐に入る状態にする (MIN_FLOOR_H 52 × 20階 = 1040 > 表示 904) */
-  function injectScrollingState(s: CameraInternals): void {
+  function injectScrollingState(): void {
     const state = makeState({ floorCount: 20 })
     state.elevator.currentFloor = 1 // 最下階にいるとカメラが最も上を向く
-    s.state = state
-    s.floorH = 52
+    // initWithState が floorCount から floorH (52) を再構築する
+    scene.initWithState(state)
   }
 
   it('スクロール時は背景レイヤーが係数分だけカメラに追随する', () => {
     const s = internals()
-    injectScrollingState(s)
+    injectScrollingState()
     s.updateCamera()
     expect(s.worldContainer.y).toBeLessThan(0)
     expect(s.bgFarContainer.y).toBe(
@@ -841,12 +942,11 @@ describe('PlayScene – カメラと背景パララックスの結合 (Issue #66
 
   it('全景に収まる階数に戻ると背景レイヤーも基準位置に戻る', () => {
     const s = internals()
-    injectScrollingState(s)
+    injectScrollingState()
     s.updateCamera()
     expect(s.bgMidContainer.y).not.toBe(48)
 
-    s.state = makeState({ floorCount: 8 })
-    s.floorH = (952 - 48) / 8
+    scene.initWithState(makeState({ floorCount: 8 }))
     s.updateCamera()
     expect(s.worldContainer.y).toBe(0)
     expect(s.bgFarContainer.y).toBe(48)

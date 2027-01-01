@@ -168,15 +168,16 @@ const NEON_COLORS = [NEON_RED, NEON_YELLOW, NEON_CYAN, NEON_ORANGE]
 const BOARDING_OVERLAY_W = 110
 
 export class PlayScene extends Container {
-  private state: GameState
+  private state: GameState = createInitialState()
 
   /** worldContainer: スクロールする描画要素のコンテナ */
   private worldContainer: Container
 
   /** 1フロアの高さ（floorCount 変化時に更新） */
-  private floorH: number
+  private floorH: number =
+    (BUILDING_BOTTOM - BUILDING_TOP) / this.state.floorCount
   /** floorCount 変化通知用の前フレーム値 */
-  private prevFloorCount: number
+  private prevFloorCount: number = this.state.floorCount
   /** 香港夜景背景・遠景レイヤー（Issue #66。棟別スプライトの集合） */
   private readonly bgFarContainer: Container
   /** 香港夜景背景・中景レイヤー（Issue #66。棟別スプライトの集合） */
@@ -248,9 +249,6 @@ export class PlayScene extends Container {
 
   constructor() {
     super()
-    this.state = createInitialState()
-    this.floorH = (BUILDING_BOTTOM - BUILDING_TOP) / this.state.floorCount
-    this.prevFloorCount = this.state.floorCount
 
     const baseStyle = {
       fontFamily: 'monospace',
@@ -371,6 +369,62 @@ export class PlayScene extends Container {
         Texture.from('/assets/resident-child-1.png'),
       ],
     }
+
+    // 初期状態も initWithState 経由で反映する（コンストラクタ / reset() /
+    // 任意 state からの再開で同じ初期化経路を通すため）
+    this.initWithState(createInitialState())
+  }
+
+  /**
+   * 任意の GameState からシーンを起動・再開する (Issue #2)。
+   *
+   * state を差し替えるだけでなく、その state で表示を始めるために必要な
+   * 派生状態をすべて同期する:
+   * - floorH / レイアウトは state.floorCount から再構築する
+   * - フェーズ検知 (prevPhase) は null に戻す。次回 update() で現在の
+   *   フェーズへの遷移として検知されるため、door_open の局面から再開
+   *   しても乗降オーバーレイが復元表示される。一方 prevPassengers は
+   *   state の乗客の複写にするので、再開前の乗降ログは生成されない
+   * - ゲームオーバー通知済みフラグ・ログ・オーバーレイ・アニメーション
+   *   など前局面の一時表示はクリアする（描画済みの Graphics も含む。
+   *   次回 update() の再描画を待たずに消す）
+   *
+   * コンストラクタと reset() もこの経路を通る。
+   */
+  initWithState(state: GameState): void {
+    this.state = state
+    this._gameOverFired = false
+    this.prevFloorCount = state.floorCount
+    this.prevPhase = null
+    this.prevPassengers = [...state.passengers]
+
+    // 前局面の一時表示をクリアする
+    this.logLines.length = 0
+    this.boardingOverlayLines = []
+    for (const s of this.waitingSpritePool) {
+      s.visible = false
+    }
+    for (const t of this.waitingTextPool) {
+      t.visible = false
+    }
+    for (const t of this.logTextPool) {
+      t.visible = false
+    }
+    for (const t of this.boardingOverlayTexts) {
+      t.visible = false
+    }
+    // 描画済みの Graphics も init 時点で消す。次回 update() の再描画まで
+    // 待つと、再開直後に前局面の描画（タイマーバー等）が残ってしまう
+    this.boardingOverlayGfx.clear()
+    this.logGfx.clear()
+    this.timerGfx.clear()
+    this.animTimer = 0
+    this.animFrame = 0
+
+    // floorCount が変わりうるのでレイアウトを再構築し、ボタン・カメラを同期する
+    this.rebuildLayout()
+    this.refreshButtons()
+    this.updateCamera()
   }
 
   // ─── 静的描画 ──────────────────────────────────────────────────
@@ -1084,31 +1138,7 @@ export class PlayScene extends Container {
   }
 
   reset(): void {
-    this.state = createInitialState()
-    this._gameOverFired = false
-    this.prevFloorCount = this.state.floorCount
-    // floorCount が初期値に戻るのでレイアウトを再構築する
-    this.rebuildLayout()
-    // テキストプールとログをリセットしてゲームオーバー後の残留表示を防ぐ
-    this.logLines.length = 0
-    this.boardingOverlayLines = []
-    for (const s of this.waitingSpritePool) {
-      s.visible = false
-    }
-    for (const t of this.waitingTextPool) {
-      t.visible = false
-    }
-    for (const t of this.logTextPool) {
-      t.visible = false
-    }
-    for (const t of this.boardingOverlayTexts) {
-      t.visible = false
-    }
-    this.prevPhase = null
-    this.prevPassengers = []
-    this.animTimer = 0
-    this.animFrame = 0
-    this.refreshButtons()
+    this.initWithState(createInitialState())
   }
 
   override destroy(options?: Parameters<Container['destroy']>[0]): void {
