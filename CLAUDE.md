@@ -9,6 +9,7 @@ PixiJS 8 + TypeScript + Vite の縦長 640x960 (2:3) エレベーターゲーム
 - `src/audio/`: SoundManager / MuteButton (localStorage キーは `elevator_gurl_muted`)
 - `src/constants/colors.ts`: UI 色のみ (落ち物パズル用のブロック色は持ち込まない)
 - `src/game/types.ts`: GameState / Resident / Walker / ElevatorState の型定義
+- `PlayScene.initWithState(state)`: 任意の GameState から Play シーンを起動・再開する public 経路。コンストラクタと `reset()` もこの経路を通る（state 差し替えだけでなく floorCount からのレイアウト再構築、フェーズ検知・一時表示のリセットまで行う）
 - `src/game/logic.ts`: ピュア関数のゲームロジック (PixiJS 非依存)
 
 詳細仕様は notes リポの `notes/dev/elevator-gurl.md` 側で管理する。
