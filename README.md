@@ -25,3 +25,23 @@ npm run dev      # http://localhost:3000
 npm run build    # tsc + vite build
 npm test         # vitest
 ```
+
+## ドキュメント
+
+- [デザイン方針](DESIGN.md)
+- [スプライト](docs/sprites.md)
+
+## コントリビュート
+
+不具合の報告と、不具合を直す Pull Request を歓迎します。Pull Request を送った場合、kako-jun がその内容を利用・改変・再配布できることに同意したものとみなします。
+
+## 作者
+
+kako-jun — https://llll-ll.com / https://github.com/kako-jun
+
+## ライセンス
+
+Copyright (c) 2025 kako-jun. All rights reserved.
+
+サードパーティの素材（コード、フォント、画像、データ）は、それぞれのライセンスに従います。
+以前に別のライセンスで公開した版は、そのライセンスで引き続き利用できます。
