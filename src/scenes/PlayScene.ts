@@ -386,7 +386,8 @@ export class PlayScene extends Container {
    *   しても乗降オーバーレイが復元表示される。一方 prevPassengers は
    *   state の乗客の複写にするので、再開前の乗降ログは生成されない
    * - ゲームオーバー通知済みフラグ・ログ・オーバーレイ・アニメーション
-   *   など前局面の一時表示はクリアする
+   *   など前局面の一時表示はクリアする（描画済みの Graphics も含む。
+   *   次回 update() の再描画を待たずに消す）
    *
    * コンストラクタと reset() もこの経路を通る。
    */
@@ -412,6 +413,11 @@ export class PlayScene extends Container {
     for (const t of this.boardingOverlayTexts) {
       t.visible = false
     }
+    // 描画済みの Graphics も init 時点で消す。次回 update() の再描画まで
+    // 待つと、再開直後に前局面の描画（タイマーバー等）が残ってしまう
+    this.boardingOverlayGfx.clear()
+    this.logGfx.clear()
+    this.timerGfx.clear()
     this.animTimer = 0
     this.animFrame = 0
 

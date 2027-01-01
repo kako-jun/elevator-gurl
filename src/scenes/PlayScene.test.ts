@@ -6,7 +6,7 @@
  * 任意局面のセットアップは public な PlayScene.initWithState(state) を使う。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Container } from 'pixi.js'
+import { Container, Graphics } from 'pixi.js'
 import {
   PlayScene,
   bgLayerY,
@@ -159,6 +159,87 @@ describe('PlayScene – initWithState (Issue #2)', () => {
     scene.initWithState(over)
     scene.update(0)
     expect(onGameOver).toHaveBeenCalledTimes(2)
+  })
+
+  it('汚れたセッションから initWithState すると前セッションの一時表示がクリアされ新しい state が効く', () => {
+    type Internals = {
+      phaseText: { text: string }
+      boardingOverlayGfx: Graphics
+      logGfx: Graphics
+      timerGfx: Graphics
+      boardingOverlayTexts: Array<{ visible: boolean }>
+      logTextPool: Array<{ visible: boolean }>
+      waitingTextPool: Array<{ visible: boolean }>
+      waitingSpritePool: Array<{ visible: boolean }>
+    }
+    const s = scene as unknown as Internals
+    const gfxInstructions = (g: Graphics): number =>
+      (g as unknown as { context: { instructions: unknown[] } }).context
+        .instructions.length
+
+    // ランダムイベント (Math.random 依存) を止めて遷移を決定論化する
+    vi.spyOn(Math, 'random').mockReturnValue(0.99)
+
+    // 1セッション目を同じシーンで進める: 3F で客を降ろして降車ログを
+    // 積み、1F へ戻って input フェーズ（タイマーバー描画中）まで進める
+    const alighting = makeResident('A', '甲', 3)
+    const waiting = makeResident('W', '待', 5)
+    scene.initWithState(
+      makeState({
+        waitingQueue: [waiting],
+        passengers: [
+          { resident: alighting, targetFloor: 3, pressedBy: 'player' },
+        ],
+        elevator: {
+          phase: 'door_open',
+          currentFloor: 3,
+          nextStopFloor: null,
+          doorTimerMs: 1200,
+        },
+      })
+    )
+    scene.update(0) // door_open: 乗降オーバーレイを描画する
+    scene.update(1200) // 閉扉: 降車ログが積まれる
+    for (let i = 0; i < 300 && s.phaseText.text !== '行き先を押せ'; i++) {
+      scene.update(100)
+    }
+
+    // 前セッションの一時表示が残っている（汚れた状態）ことを確認する
+    expect(s.phaseText.text).toBe('行き先を押せ')
+    expect(scene.getLogLines().map(l => l.text)).toEqual(['3F: 甲 ↓'])
+    expect(s.logTextPool.some(t => t.visible)).toBe(true)
+    expect(gfxInstructions(s.timerGfx)).toBeGreaterThan(0)
+
+    vi.restoreAllMocks()
+    const clearSpies = [
+      vi.spyOn(s.boardingOverlayGfx, 'clear'),
+      vi.spyOn(s.logGfx, 'clear'),
+      vi.spyOn(s.timerGfx, 'clear'),
+    ]
+
+    // 同じシーンへ新しい state で initWithState する（update はまだ回さない）
+    scene.initWithState(makeState({ money: 777, score: 555 }))
+
+    // ログ・オーバーレイ等の前セッションの一時表示がクリアされている
+    expect(scene.getLogLines()).toEqual([])
+    expect(getOverlayLines(scene)).toEqual([])
+    expect(s.logTextPool.every(t => !t.visible)).toBe(true)
+    expect(s.boardingOverlayTexts.every(t => !t.visible)).toBe(true)
+    expect(s.waitingTextPool.every(t => !t.visible)).toBe(true)
+    expect(s.waitingSpritePool.every(sp => !sp.visible)).toBe(true)
+    // 描画済み Graphics も init 時点で消えている（次の update を待たない）
+    for (const spy of clearSpies) {
+      expect(spy).toHaveBeenCalled()
+    }
+    expect(gfxInstructions(s.timerGfx)).toBe(0)
+    expect(gfxInstructions(s.boardingOverlayGfx)).toBe(0)
+    expect(gfxInstructions(s.logGfx)).toBe(0)
+
+    // 新しい state が効いている
+    expect(scene.getMoney()).toBe(777)
+    expect(scene.getScore()).toBe(555)
+
+    vi.restoreAllMocks()
   })
 
   it('reset() は initWithState(createInitialState()) と同じ初期状態に戻る', () => {
@@ -437,7 +518,7 @@ describe('PlayScene – boardingOverlayLines (A/B/D/E 群)', () => {
     expect(getOverlayLines(scene)).toEqual([])
   })
 
-  it('B-2: door_open を介さない遷移では boardingOverlayLines は変化しない', () => {
+  it('B-2: door_open を介さない boarding → input 遷移では boardingOverlayLines は生成されず空のまま', () => {
     // boarding 局面から起動（door_open を介さない）
     const r = makeResident('A', '甲', 2)
     const stateBoarding = makeState({
